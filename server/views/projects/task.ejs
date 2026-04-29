@@ -1,0 +1,130 @@
+<%- include('../partials/header') %>
+
+<p><a href="/projects/pipelines/<%= encodeURIComponent(task.pipeline_id) %>">← <%= task.pipeline_name %></a></p>
+<h1><%= task.key %> <%= task.title %></h1>
+<p class="muted">
+  <code><%= task.project_key %>/<%= task.pipeline_key %></code>
+  · <span class="badge status-<%= task.status %>"><%= task.status %></span>
+</p>
+
+<section class="task-meta">
+  <h2>Metadata</h2>
+  <dl>
+    <dt>目標 repo</dt><dd><%= task.target_repo %></dd>
+    <dt>Workship 任務</dt>
+    <dd>
+      <% if (task.workship_task_id) { %>
+        <a href="/tasks/<%= task.workship_task_id %>"><%= task.workship_task_id %></a>
+      <% } else { %>
+        <span class="muted">無</span>
+      <% } %>
+    </dd>
+    <dt>Feature branch</dt><dd><code><%= task.feature_branch %></code></dd>
+    <dt>PR</dt>
+    <dd>
+      <% if (task.pr_url) { %><a href="<%= task.pr_url %>"><%= task.pr_url %></a><% } else { %><span class="muted">無</span><% } %>
+    </dd>
+    <dt>Merge commit</dt><dd><code><%= task.merge_commit %></code></dd>
+    <dt>合併時間</dt><dd><%= task.merged_at ? formatTime(task.merged_at) : '' %></dd>
+    <dt>Revise 輪次</dt><dd><%= task.revise_iteration %></dd>
+    <dt>下一步</dt><dd><%= task.next_action %></dd>
+    <dt>阻塞原因</dt><dd><%= task.blocking_reason %></dd>
+  </dl>
+</section>
+
+<section class="card">
+  <h2>更新 Task</h2>
+  <form data-csrf="_csrf" method="POST" action="/projects/pipeline-tasks/<%= encodeURIComponent(task.id) %>/update">
+    <%- include('../partials/csrf') %>
+    <label>標題 <input name="title" value="<%= task.title %>" required></label>
+    <label>狀態
+      <select name="status">
+        <% taskStatuses.forEach(s => { %>
+          <option value="<%= s %>" <%= task.status === s ? 'selected' : '' %>><%= s %></option>
+        <% }) %>
+      </select>
+    </label>
+    <label>目標 repo <input name="target_repo" value="<%= task.target_repo %>"></label>
+    <label>Workship task id <input name="workship_task_id" value="<%= task.workship_task_id || '' %>"></label>
+    <label>Feature branch <input name="feature_branch" value="<%= task.feature_branch %>"></label>
+    <label>PR URL <input name="pr_url" value="<%= task.pr_url %>"></label>
+    <label>PR number <input name="pr_number" value="<%= task.pr_number || '' %>"></label>
+    <label>Merge commit <input name="merge_commit" value="<%= task.merge_commit %>"></label>
+    <label>合併時間(unix seconds) <input name="merged_at" value="<%= task.merged_at || '' %>"></label>
+    <label>Revise 輪次 <input name="revise_iteration" value="<%= task.revise_iteration %>"></label>
+    <label>下一步 <input name="next_action" value="<%= task.next_action %>"></label>
+    <label>阻塞原因 <input name="blocking_reason" value="<%= task.blocking_reason %>"></label>
+    <label>相依 JSON <textarea name="dependencies_json" rows="3"><%= JSON.stringify(task.dependencies, null, 2) %></textarea></label>
+    <label>驗收 JSON <textarea name="acceptance_json" rows="3"><%= JSON.stringify(task.acceptance, null, 2) %></textarea></label>
+    <label>Findings JSON <textarea name="findings_json" rows="4"><%= JSON.stringify(task.findings, null, 2) %></textarea></label>
+    <label>Metadata JSON <textarea name="metadata_json" rows="4"><%= JSON.stringify(task.metadata, null, 2) %></textarea></label>
+    <label>範圍 <textarea name="scope_md" rows="5"><%= task.scope_md %></textarea></label>
+    <label>Plan path <input name="plan_path" value="<%= task.plan_path %>"></label>
+    <label>計劃 <textarea name="plan_md" rows="12"><%= task.plan_md %></textarea></label>
+    <button type="submit">儲存</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>連結 Workship 任務</h2>
+  <form data-csrf="_csrf" method="POST" action="/projects/pipeline-tasks/<%= encodeURIComponent(task.id) %>/link-workship-task">
+    <%- include('../partials/csrf') %>
+    <label>Workship task id <input name="workship_task_id" required></label>
+    <label>Attempt no <input name="attempt_no" placeholder="auto"></label>
+    <label>Relation <input name="relation" value="implementation"></label>
+    <button type="submit">連結</button>
+  </form>
+</section>
+
+<section class="task-prs">
+  <h2>Attempts</h2>
+  <% if (attempts.length === 0) { %>
+    <p class="muted">尚無 attempts。</p>
+  <% } else { %>
+    <table>
+      <thead><tr><th>#</th><th>Workship 任務</th><th>關聯</th><th>狀態</th><th>建立時間</th></tr></thead>
+      <tbody>
+        <% attempts.forEach(a => { %>
+          <tr>
+            <td><%= a.attempt_no %></td>
+            <td><a href="/tasks/<%= a.workship_task_id %>"><%= a.workship_task_id.slice(0,8) %></a> <%= a.workship_title || '' %></td>
+            <td><%= a.relation %></td>
+            <td><span class="badge status-<%= a.workship_status %>"><%= a.workship_status %></span></td>
+            <td><%= formatTime(a.created_at) %></td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  <% } %>
+</section>
+
+<section class="card">
+  <h2>新增 Event</h2>
+  <form data-csrf="_csrf" method="POST" action="/projects/pipeline-tasks/<%= encodeURIComponent(task.id) %>/events">
+    <%- include('../partials/csrf') %>
+    <label>類型 <input name="kind" required placeholder="note"></label>
+    <label>內容 <textarea name="body_md" rows="4"></textarea></label>
+    <label>Payload JSON <textarea name="payload_json" rows="3">{}</textarea></label>
+    <button type="submit">新增</button>
+  </form>
+</section>
+
+<section class="task-events">
+  <h2>事件</h2>
+  <% if (events.length === 0) { %>
+    <p class="muted">尚無事件。</p>
+  <% } else { %>
+    <ul>
+      <% events.forEach(e => { %>
+        <li>
+          <time><%= formatTime(e.created_at) %></time>
+          <span class="event-type"><%= e.kind %></span>
+          <% if (e.body_md) { %><pre><%= e.body_md %></pre><% } %>
+          <pre><%= JSON.stringify(e.payload, null, 2) %></pre>
+        </li>
+      <% }) %>
+    </ul>
+  <% } %>
+</section>
+
+<%- include('../partials/footer') %>

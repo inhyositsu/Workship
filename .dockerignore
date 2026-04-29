@@ -1,0 +1,10 @@
+.git
+node_modules
+data
+handoff
+.claude
+.codex
+server/data
+tmp
+*.log
+.DS_Store

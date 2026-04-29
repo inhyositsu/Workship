@@ -1,0 +1,120 @@
+<%- include('../partials/header') %>
+
+<% const activeStatuses = new Set(['queued','dispatching','running','coding','reviewing','revising','publishing','starting','stopping']); %>
+<% const waitingStatuses = new Set(['waiting-to-publish','waiting-review','waiting-plan-review','waiting-dependencies']); %>
+<% const terminalStatuses = new Set(['done','failed','rejected','cancelled','dependency-failed']); %>
+<% const counts = rows.reduce((acc, t) => {
+  acc.total += 1;
+  if (activeStatuses.has(t.status)) acc.active += 1;
+  if (waitingStatuses.has(t.status)) acc.waiting += 1;
+  if (terminalStatuses.has(t.status)) acc.terminal += 1;
+  return acc;
+}, { total: 0, active: 0, waiting: 0, terminal: 0 }); %>
+<% function agentRuntimeText(t) {
+  if (!t.agent_runtime_reported_at) return t.worker_backend || '等待 runtime';
+  const parts = [
+    t.agent_backend_reported || t.worker_backend || '',
+    t.agent_execution || '',
+    t.agent_model || '',
+    t.agent_effort || '',
+  ].filter(Boolean);
+  return parts.join(' · ');
+} %>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">任務</h1>
+    <p class="page-subtitle">Workship 管理的 Planner 與實作任務。</p>
+  </div>
+  <div class="row gap-tight wrap">
+    <a class="btn" href="/drafts/new">新增草稿</a>
+    <a class="btn" href="/tasks/new?mode=manual">建立空任務</a>
+    <a class="btn btn-primary" href="/tasks/plan/new">派 Planner 任務</a>
+  </div>
+</div>
+
+<% if (rows.length === 0) { %>
+  <div class="empty">
+    <div>尚無任務。</div>
+    <div class="row gap-tight">
+      <a class="btn" href="/tasks/new?mode=manual">建立空任務</a>
+      <a class="btn btn-primary" href="/tasks/plan/new">派 Planner 任務</a>
+      <a class="btn" href="/drafts/new">新增草稿</a>
+    </div>
+  </div>
+<% } else { %>
+  <div class="row gap-tight wrap form-help">
+    <span class="chip">總數 <%= counts.total %></span>
+    <span class="chip">執行中 <%= counts.active %></span>
+    <span class="chip">等待中 <%= counts.waiting %></span>
+    <span class="chip">已結束 <%= counts.terminal %></span>
+  </div>
+
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th class="tbl-col-dot"></th>
+        <th class="tbl-col-status">狀態</th>
+        <th>標題</th>
+        <th class="tbl-col-mode">模式</th>
+        <th class="tbl-col-role">角色</th>
+        <th class="tbl-col-role">Agent</th>
+        <th class="tbl-col-created">建立時間</th>
+        <th class="tbl-col-action"></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% rows.forEach(t => { %>
+        <% const live = activeStatuses.has(t.status); %>
+        <tr onclick="if (!event.target.closest('a,button,form,input,textarea,select')) location.href='/tasks/<%= t.id %>'">
+          <td>
+            <% if (live) { %>
+              <span class="live-dot"></span>
+            <% } else { %>
+              <span class="dot-off"></span>
+            <% } %>
+          </td>
+          <td>
+            <%- include('../partials/ui/status', { status: t.status }) %>
+          </td>
+          <td>
+            <a href="/tasks/<%= t.id %>" class="tbl-link"><%= t.title %></a>
+            <div class="row gap-tight mt-tight">
+              <span class="mono faint text-xs"><%= t.id.slice(0,8) %></span>
+              <span class="faint">·</span>
+              <span class="mono faint text-xs"><%= t.id %></span>
+            </div>
+          </td>
+          <td>
+            <% if (t.mode === 'plan') { %>
+              <%- include('../partials/ui/badge', { kind: 'mode', value: 'plan' }) %>
+            <% } else if (t.mode === 'manual') { %>
+              <%- include('../partials/ui/badge', { kind: 'mode', value: 'manual' }) %>
+            <% } else { %>
+              <%- include('../partials/ui/badge', { kind: 'mode', value: 'implement' }) %>
+            <% } %>
+          </td>
+          <td><span class="dim"><%= t.role || '預設' %></span></td>
+          <td class="mono text-sm">
+            <div><%= agentRuntimeText(t) %></div>
+            <% if (t.agent_runtime_reported_at) { %>
+              <div class="faint text-xs">reported <%= formatTime(t.agent_runtime_reported_at) %></div>
+            <% } %>
+          </td>
+          <td class="mono faint text-sm"><%= formatTime(t.created_at) %></td>
+          <td>
+            <% if (terminalStatuses.has(t.status)) { %>
+              <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/delete"
+                    onsubmit="return confirm('刪除 <%= t.id.slice(0,8) %> (<%= t.title %>)?');">
+                <%- include('../partials/csrf') %>
+                <button class="btn btn-sm btn-danger" type="submit">刪</button>
+              </form>
+            <% } %>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

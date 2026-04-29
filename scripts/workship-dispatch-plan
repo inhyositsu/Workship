@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+/*
+ * Dispatch a Workship inline task from a raw markdown PLAN.
+ *
+ * This intentionally avoids shell JSON/string quoting for plan_md. The plan is
+ * read from --plan-file or stdin, then JSON.stringify handles the payload.
+ */
+
+const fs = require('node:fs');
+
+function usage(exitCode = 2) {
+  const out = exitCode === 0 ? process.stdout : process.stderr;
+  out.write(`Usage:
+  workship-dispatch-plan --title <title> --resource <name> [--resource <name> ...] [options]
+
+Options:
+  --plan-file <path>       Read PLAN markdown from file. If omitted, read stdin.
+  --resource <name>        Add a Workship resource name. Repeatable.
+  --role <name>            Optional Workship role name.
+  --depends-on <task-id>   Add a Workship task dependency. Repeatable.
+  --api <path>             Admin API path. Default: /api/admin/tasks.
+  --json                   Print raw JSON response only.
+  -h, --help               Show this help.
+
+Environment:
+  WORKSHIP_URL and WORKSHIP_ADMIN_TOKEN are required.
+
+Examples:
+  workship-dispatch-plan --title "Implement X" --resource Workship --plan-file PLAN.md
+  workship-dispatch-plan --title "Implement X" --resource Workship < PLAN.md
+`);
+  process.exit(exitCode);
+}
+
+function parseArgs(argv) {
+  const opts = {
+    title: '',
+    resources: [],
+    role: undefined,
+    depends_on: [],
+    planFile: '',
+    apiPath: '/api/admin/tasks',
+    rawJson: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const needValue = () => {
+      const v = argv[++i];
+      if (!v) throw new Error(`${arg} requires a value`);
+      return v;
+    };
+    switch (arg) {
+      case '--title':
+        opts.title = needValue();
+        break;
+      case '--resource':
+        opts.resources.push(needValue());
+        break;
+      case '--role':
+        opts.role = needValue();
+        break;
+      case '--depends-on':
+        opts.depends_on.push(needValue());
+        break;
+      case '--plan-file':
+        opts.planFile = needValue();
+        break;
+      case '--api':
+        opts.apiPath = needValue();
+        break;
+      case '--json':
+        opts.rawJson = true;
+        break;
+      case '-h':
+      case '--help':
+        usage(0);
+        break;
+      default:
+        throw new Error(`unknown argument: ${arg}`);
+    }
+  }
+  return opts;
+}
+
+function readStdin() {
+  return fs.readFileSync(0, 'utf8');
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const workshipUrl = (process.env.WORKSHIP_URL || '').replace(/\/+$/, '');
+  const token = process.env.WORKSHIP_ADMIN_TOKEN || '';
+
+  if (!workshipUrl) throw new Error('missing WORKSHIP_URL');
+  if (!token) throw new Error('missing WORKSHIP_ADMIN_TOKEN');
+  if (!opts.apiPath.startsWith('/api/admin/')) {
+    throw new Error('--api must be an /api/admin/* path');
+  }
+  if (!opts.title.trim()) throw new Error('--title is required');
+  if (opts.resources.length === 0) throw new Error('at least one --resource is required');
+
+  const planMd = opts.planFile ? fs.readFileSync(opts.planFile, 'utf8') : readStdin();
+  if (!planMd.trim()) throw new Error('PLAN markdown is empty');
+
+  const payload = {
+    title: opts.title.trim(),
+    resources: opts.resources,
+    plan_md: planMd,
+  };
+  if (opts.role !== undefined) payload.role = opts.role;
+  if (opts.depends_on.length) payload.depends_on = opts.depends_on;
+
+  const res = await fetch(`${workshipUrl}${opts.apiPath}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  const text = await res.text();
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = { raw: text };
+  }
+  if (!res.ok) {
+    const rendered = typeof body === 'object' ? JSON.stringify(body, null, 2) : String(body);
+    throw new Error(`Workship API ${res.status}: ${rendered}`);
+  }
+
+  if (opts.rawJson) {
+    process.stdout.write(`${JSON.stringify(body)}\n`);
+    return;
+  }
+
+  process.stdout.write(`workship task dispatched
+task_id: ${body.task_id || '(unknown)'}
+status_url: ${body.status_url || '(unknown)'}
+ui_url: ${body.ui_url || '(unknown)'}
+classified: ${JSON.stringify(body.classified || {})}
+`);
+}
+
+main().catch((err) => {
+  process.stderr.write(`workship-dispatch-plan: ${err.message || String(err)}\n`);
+  process.exit(1);
+});

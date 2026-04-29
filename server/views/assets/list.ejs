@@ -1,0 +1,43 @@
+<%- include('../partials/header') %>
+
+<h1>資源(NFS 掛載)</h1>
+
+<h3>新增</h3>
+<form data-csrf="_csrf" method="POST" action="/assets">
+  <%- include('../partials/csrf') %>
+  <label>名稱 <input name="name" required></label>
+  <label>Host 路徑 <input name="host_path" required placeholder="/exports/<name>"></label>
+  <button type="submit" class="button">新增</button>
+</form>
+
+<h3>已登錄</h3>
+<% if (assets.length === 0) { %>
+  <p class="muted">尚無資源。</p>
+<% } else { %>
+  <table>
+    <thead><tr><th>名稱</th><th>Host 路徑</th><th>大小</th><th>上次同步</th><th></th></tr></thead>
+    <tbody>
+      <% assets.forEach(a => { %>
+        <tr>
+          <td><%= a.name %></td>
+          <td><code><%= a.host_path %></code></td>
+          <td><%= a.size_bytes ?? '—' %></td>
+          <td><%= a.last_synced_at ? formatTime(a.last_synced_at) : '從未' %></td>
+          <td>
+            <form data-csrf="_csrf" method="POST" action="/assets/<%= a.id %>/sync" class="form-inline">
+              <%- include('../partials/csrf') %>
+              <button>同步</button>
+            </form>
+            <form data-csrf="_csrf" method="POST" action="/assets/<%= a.id %>/delete" class="form-inline"
+                  onsubmit="return confirm('移除「<%= a.name %>」?')">
+              <%- include('../partials/csrf') %>
+              <button>移除</button>
+            </form>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

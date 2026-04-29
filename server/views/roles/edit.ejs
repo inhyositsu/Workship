@@ -1,0 +1,18 @@
+<%- include('../partials/header') %>
+
+<h1><%= role ? `編輯角色:${role.name}` : '新增角色' %></h1>
+
+<form data-csrf="_csrf" method="POST" action="<%= role ? `/roles/${role.name}` : '/roles' %>">
+  <%- include('../partials/csrf') %>
+  <% if (!role) { %>
+    <label>名稱(小寫英數 + 連字號,例:full-stack)
+      <input name="name" required pattern="[a-z0-9-]+">
+    </label>
+  <% } %>
+  <label>Prompt 內容(Markdown)
+    <textarea name="prompt_md" rows="30" required><%= role ? role.prompt_md : '' %></textarea>
+  </label>
+  <button type="submit" class="button">儲存</button>
+</form>
+
+<%- include('../partials/footer') %>

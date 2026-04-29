@@ -1,0 +1,118 @@
+<%- include('../partials/header') %>
+
+<% const view = enrollmentView; %>
+<% const ready = Boolean(view.device_auth && view.device_auth.ready); %>
+<% const pendingHidden = ready || view.is_terminal; %>
+
+<div class="codex-enroll-head">
+  <div>
+    <h1><%= view.title %></h1>
+    <p class="muted"><%= view.description %></p>
+  </div>
+  <a class="button" href="<%= view.manual_href %>">手動設定</a>
+</div>
+
+<section class="credential-pool-summary" aria-label="<%= view.provider_label %> credential pool status">
+  <div>
+    <span>idle</span>
+    <strong><%= view.pool.idle %></strong>
+  </div>
+  <div>
+    <span>in-use</span>
+    <strong><%= view.pool.in_use %></strong>
+  </div>
+  <div>
+    <span>empty</span>
+    <strong><%= view.pool.empty %></strong>
+  </div>
+  <div>
+    <span>dead</span>
+    <strong><%= view.pool.dead %></strong>
+  </div>
+</section>
+
+<section
+  class="codex-device"
+  data-credential-enrollment
+  data-provider-id="<%= view.provider_id %>"
+  data-session-id="<%= view.session.id %>"
+  data-status-url="<%= view.status_url %>"
+  data-token-url="<%= view.token_url || '' %>"
+  data-requires-code="<%= view.requires_code ? '1' : '0' %>"
+  data-requires-token="<%= view.requires_token ? '1' : '0' %>">
+  <div class="codex-device-status">
+    <span>狀態</span>
+    <strong data-enrollment-status><%= view.session.status %></strong>
+  </div>
+
+  <div data-enrollment-pending <%= pendingHidden ? 'hidden' : '' %>>
+    <p class="muted"><%= view.pending_text %></p>
+  </div>
+
+  <div data-enrollment-auth <%= ready ? '' : 'hidden' %>>
+    <div class="codex-auth-grid">
+      <div class="codex-auth-field">
+        <span><%= view.url_label %></span>
+        <a data-enrollment-url href="<%= view.device_auth?.url || '#' %>" target="_blank" rel="noopener">
+          <%= view.device_auth?.url || '—' %>
+        </a>
+      </div>
+      <% if (view.requires_code) { %>
+        <div class="codex-auth-field">
+          <span><%= view.code_label %></span>
+          <code data-enrollment-code><%= view.device_auth?.code || '—' %></code>
+        </div>
+      <% } %>
+      <% if (view.requires_token) { %>
+        <div class="codex-auth-field">
+          <span><%= view.token_label %></span>
+          <form data-csrf="_csrf" data-enrollment-token-form class="claude-token-form">
+            <%- include('../partials/csrf') %>
+            <textarea name="token" rows="4" required autocomplete="off" spellcheck="false" placeholder="<%= view.token_placeholder %>"></textarea>
+            <button type="submit" class="btn btn-primary"><%= view.token_submit_label %></button>
+          </form>
+        </div>
+      <% } %>
+    </div>
+    <p class="muted"><%= view.instruction_text %></p>
+    <% if (view.provider_id === 'claude' && view.session.status === 'running') { %>
+      <p class="mt-1"><a class="button" href="<%= view.detail_url %>">開啟登入 Terminal</a></p>
+    <% } %>
+  </div>
+
+  <div class="codex-imported" data-enrollment-imported <%= view.session.status === 'imported' ? '' : 'hidden' %>>
+    <h2>憑證已注入</h2>
+    <p><%= view.imported_text %> Slot <strong data-enrollment-slot><%= view.session.imported_slot_id || '—' %></strong>。</p>
+    <% if (view.return_to) { %>
+      <p class="mt-1"><a class="btn btn-primary" href="<%= view.return_to %>">回到 Setup</a></p>
+    <% } %>
+  </div>
+
+  <div class="codex-imported" data-enrollment-stopped <%= view.is_stopped ? '' : 'hidden' %>>
+    <h2>登入 VM 已停止</h2>
+    <p><%= view.stopped_text %></p>
+  </div>
+
+  <p class="auth-error" data-enrollment-error <%= view.session.error ? '' : 'hidden' %>><%= view.session.error || '' %></p>
+</section>
+
+<section class="task-actions">
+  <form data-csrf="_csrf" method="POST" action="<%= view.restart_url %>" class="form-inline">
+    <%- include('../partials/csrf') %>
+    <% if (view.return_to) { %><input type="hidden" name="return_to" value="<%= view.return_to %>"><% } %>
+    <button type="submit"><%= view.restart_label %></button>
+  </form>
+  <% if (view.is_active) { %>
+    <form data-csrf="_csrf" method="POST" action="<%= view.cancel_url %>" class="form-inline" onsubmit="return confirm(<%- JSON.stringify(view.cancel_confirm) %>)">
+      <%- include('../partials/csrf') %>
+      <% if (view.return_to) { %><input type="hidden" name="return_to" value="<%= view.return_to %>"><% } %>
+      <button type="submit" class="btn btn-danger">停止/銷毀登入 VM</button>
+    </form>
+  <% } %>
+  <a class="button" href="<%= view.manual_href %>">手動設定</a>
+  <% if (view.return_to) { %><a class="button" href="<%= view.return_to %>">回到 Setup</a><% } %>
+</section>
+
+<script src="/static/js/credential-enrollment.js?v=20260429-enrollment-ui"></script>
+
+<%- include('../partials/footer') %>

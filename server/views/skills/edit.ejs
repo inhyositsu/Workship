@@ -1,0 +1,19 @@
+<%- include('../partials/header') %>
+
+<h1>編輯技能</h1>
+
+<form data-csrf="_csrf" method="POST" action="/skills/<%= s.id %>">
+  <%- include('../partials/csrf') %>
+  <label>名稱
+    <input name="name" required pattern="[A-Za-z0-9_-]+" value="<%= s.name %>">
+  </label>
+
+  <label>SKILL.md 內容
+    <textarea name="body_md" rows="28" required><%= s.body_md %></textarea>
+  </label>
+
+  <button type="submit" class="button">儲存變更</button>
+  <a class="button" href="/skills">取消</a>
+</form>
+
+<%- include('../partials/footer') %>

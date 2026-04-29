@@ -1,0 +1,11 @@
+<%
+const _title = String(typeof title !== 'undefined' ? title : '');
+const _count = typeof count !== 'undefined' ? count : null;
+const _actionHtml = typeof actionHtml !== 'undefined' ? actionHtml : '';
+const _bodyClass = typeof bodyClass !== 'undefined' ? ` ${bodyClass}` : '';
+%><section class="card">
+  <div class="card-head">
+    <h3 class="card-title"><%= _title %><% if (_count !== null) { %> <span class="label-tag"><%= _count %></span><% } %></h3>
+    <% if (_actionHtml) { %><div class="card-actions"><%- _actionHtml %></div><% } %>
+  </div>
+  <div class="card-body<%= _bodyClass %>">

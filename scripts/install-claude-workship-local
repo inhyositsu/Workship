@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+'use strict';
+
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const {
+  resolveAdminToken,
+} = require('./install-codex-workship-local');
+
+const WORKSHIP_ROOT = path.resolve(__dirname, '..');
+const LANG = String(process.env.WORKSHIP_INSTALL_LANG || 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+const MSG = {
+  en: {
+    installSkills: '[workship-install] installing Claude Code Workship skills and helpers',
+    resolvingToken: '[workship-install] resolving WORKSHIP_ADMIN_TOKEN',
+    configuringMcp: '[workship-install] configuring Claude Code MCP server',
+    complete: 'Workship Claude Code operator install complete.',
+    workshipUrl: '  Workship URL : ',
+    mcpServer: '  MCP server   : workship',
+    restart: 'Restart Claude Code so the Workship MCP server starts with the new env.',
+    failed: '[workship-install] failed: ',
+  },
+  zh: {
+    installSkills: '[workship-install] 正在安裝 Claude Code Workship skills 與 helper',
+    resolvingToken: '[workship-install] 正在取得 WORKSHIP_ADMIN_TOKEN',
+    configuringMcp: '[workship-install] 正在設定 Claude Code MCP server',
+    complete: 'Workship Claude Code operator 安裝完成。',
+    workshipUrl: '  Workship URL：',
+    mcpServer: '  MCP server：workship',
+    restart: '請重啟 Claude Code，讓 Workship MCP server 以新的 env 啟動。',
+    failed: '[workship-install] 失敗：',
+  },
+}[LANG];
+
+function shell(command, args, options = {}) {
+  return execFileSync(command, args, {
+    cwd: options.cwd || WORKSHIP_ROOT,
+    encoding: 'utf8',
+    stdio: options.stdio || ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function buildClaudeMcpAddArgs({ workshipUrl, adminToken }) {
+  return [
+    'mcp',
+    'add',
+    '--scope',
+    'user',
+    '--transport',
+    'stdio',
+    'workship',
+    '--env',
+    `WORKSHIP_URL=${workshipUrl}`,
+    '--env',
+    `WORKSHIP_ADMIN_TOKEN=${adminToken}`,
+    '--',
+    'workship-mcp-server',
+  ];
+}
+
+function installClaudeSkills() {
+  shell(path.join(WORKSHIP_ROOT, 'scripts/install-claude-workship-skills'), [], {
+    stdio: 'inherit',
+  });
+}
+
+function configureClaudeMcp({ workshipUrl, adminToken }) {
+  try {
+    shell('claude', ['mcp', 'remove', 'workship'], { stdio: 'pipe' });
+  } catch {
+    // Missing server is fine; `add` below will create it.
+  }
+  shell('claude', buildClaudeMcpAddArgs({ workshipUrl, adminToken }), {
+    stdio: 'inherit',
+  });
+}
+
+function main() {
+  const workshipUrl = String(
+    process.env.WORKSHIP_OPERATOR_URL ||
+    process.env.WORKSHIP_URL ||
+    'http://127.0.0.1:3000'
+  ).replace(/\/+$/, '');
+
+  console.log(MSG.installSkills);
+  installClaudeSkills();
+
+  console.log(MSG.resolvingToken);
+  const adminToken = resolveAdminToken();
+
+  console.log(MSG.configuringMcp);
+  configureClaudeMcp({ workshipUrl, adminToken });
+
+  console.log('');
+  console.log(MSG.complete);
+  console.log(`${MSG.workshipUrl}${workshipUrl}`);
+  console.log(MSG.mcpServer);
+  console.log('');
+  console.log(MSG.restart);
+}
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (err) {
+    console.error(`${MSG.failed}${err.message || String(err)}`);
+    process.exit(1);
+  }
+}
+
+module.exports = {
+  buildClaudeMcpAddArgs,
+};

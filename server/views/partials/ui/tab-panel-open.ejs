@@ -1,0 +1,5 @@
+<%
+const _id = String(typeof id !== 'undefined' ? id : '');
+const _active = String(typeof active !== 'undefined' ? active : '');
+const _isActive = _id === _active;
+%><section class="tab-panel<%= _isActive ? ' is-active' : '' %>" role="tabpanel" data-tab-panel="<%= ui.esc(_id) %>"<% if (!_isActive) { %> hidden<% } %>>

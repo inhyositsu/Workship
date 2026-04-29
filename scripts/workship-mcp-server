@@ -1,0 +1,415 @@
+#!/usr/bin/env node
+'use strict';
+
+const { URL } = require('node:url');
+const fs = require('node:fs');
+
+const PROTOCOL_VERSION = '2024-11-05';
+const SERVER_NAME = 'workship';
+const SERVER_VERSION = '0.1.0';
+const DEBUG_LOG = process.env.WORKSHIP_MCP_DEBUG_LOG || '';
+let outputFraming = 'content-length';
+
+function debugLog(message) {
+  if (!DEBUG_LOG) return;
+  try {
+    fs.appendFileSync(DEBUG_LOG, `${new Date().toISOString()} ${message}\n`);
+  } catch {
+    // Debug logging must never break the MCP server.
+  }
+}
+
+function schema(properties, required = []) {
+  return {
+    type: 'object',
+    properties,
+    required,
+    additionalProperties: false,
+  };
+}
+
+const TOOLS = [
+  {
+    name: 'workship_admin_request',
+    description: 'Call a Workship /api/admin/* endpoint. Use this as an escape hatch when no specific Workship MCP tool exists.',
+    inputSchema: schema({
+      method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
+      path: { type: 'string', description: 'Relative path starting with /api/admin/.' },
+      body: { type: ['object', 'array', 'string', 'number', 'boolean', 'null'], description: 'Optional JSON body.' },
+    }, ['method', 'path']),
+  },
+  {
+    name: 'workship_list_git_repos',
+    description: 'List Workship Git Repos available for worker tasks.',
+    inputSchema: schema({}),
+  },
+  {
+    name: 'workship_create_planner_task',
+    description: 'Create a Planner task. Planner tasks produce PLAN.md and do not modify code.',
+    inputSchema: schema({
+      title: { type: 'string' },
+      brief_md: { type: 'string' },
+      role: { type: 'string' },
+      resources: { type: 'array', items: { type: 'string' } },
+    }, ['title', 'brief_md']),
+  },
+  {
+    name: 'workship_create_worker_task',
+    description: 'Create an implementer worker task from an approved plan.',
+    inputSchema: schema({
+      title: { type: 'string' },
+      plan_md: { type: 'string' },
+      role: { type: 'string' },
+      resources: { type: 'array', items: { type: 'string' } },
+      depends_on: { type: 'array', items: { type: 'string' } },
+    }, ['title', 'plan_md']),
+  },
+  {
+    name: 'workship_get_task_status',
+    description: 'Get task status, summary, findings, PR metadata, and operator actions.',
+    inputSchema: schema({ task_id: { type: 'string' } }, ['task_id']),
+  },
+  {
+    name: 'workship_get_task_diff',
+    description: 'Get unified diff for a task repo branch.',
+    inputSchema: schema({
+      task_id: { type: 'string' },
+      repo: { type: 'string' },
+    }, ['task_id', 'repo']),
+  },
+  {
+    name: 'workship_get_task_tmux',
+    description: 'Get current worker tmux screen and scrollback for an active or preserved task CT.',
+    inputSchema: schema({ task_id: { type: 'string' } }, ['task_id']),
+  },
+  {
+    name: 'workship_approve_plan',
+    description: 'Approve a planner task PLAN and create an implementer task.',
+    inputSchema: schema({
+      task_id: { type: 'string' },
+      plan_md: { type: 'string' },
+      title: { type: 'string' },
+      role: { type: 'string' },
+      resources: { type: 'array', items: { type: 'string' } },
+    }, ['task_id', 'plan_md']),
+  },
+  {
+    name: 'workship_revise_plan',
+    description: 'Send feedback to a planner task and rerun the planning loop.',
+    inputSchema: schema({
+      task_id: { type: 'string' },
+      feedback_md: { type: 'string' },
+    }, ['task_id', 'feedback_md']),
+  },
+  {
+    name: 'workship_revise_task',
+    description: 'Send feedback to an implementer task and rerun the worker on the same branch.',
+    inputSchema: schema({
+      task_id: { type: 'string' },
+      feedback_md: { type: 'string' },
+    }, ['task_id', 'feedback_md']),
+  },
+  {
+    name: 'workship_reject_task',
+    description: 'Reject a task at a review/publish gate. Do not call without explicit user approval.',
+    inputSchema: schema({ task_id: { type: 'string' } }, ['task_id']),
+  },
+  {
+    name: 'workship_repair_worker_marker',
+    description: 'Repair a Workship infra/runtime interruption from worker marker files. Not for quality fixes.',
+    inputSchema: schema({
+      task_id: { type: 'string' },
+      feedback_md: { type: 'string' },
+    }, ['task_id']),
+  },
+  {
+    name: 'workship_publish_done',
+    description: 'Report that publish/PR creation completed outside Workship.',
+    inputSchema: schema({
+      task_id: { type: 'string' },
+      prs: { type: 'array', items: { type: 'object' } },
+    }, ['task_id']),
+  },
+  {
+    name: 'workship_mark_done',
+    description: 'Mark a task done after verifying upstream merge/materialization.',
+    inputSchema: schema({
+      task_id: { type: 'string' },
+      merge_commit: { type: 'string' },
+      merged_at: { type: ['string', 'number'] },
+      note: { type: 'string' },
+    }, ['task_id']),
+  },
+  {
+    name: 'workship_list_projects',
+    description: 'List Workship projects.',
+    inputSchema: schema({}),
+  },
+  {
+    name: 'workship_get_pipeline',
+    description: 'Get a pipeline by id or slug.',
+    inputSchema: schema({ pipeline: { type: 'string' } }, ['pipeline']),
+  },
+  {
+    name: 'workship_list_pipeline_tasks',
+    description: 'List tasks in a pipeline, optionally filtered by status.',
+    inputSchema: schema({
+      pipeline: { type: 'string' },
+      status: { type: 'string' },
+    }, ['pipeline']),
+  },
+  {
+    name: 'workship_get_pipeline_next_actions',
+    description: 'Get next candidate actions/wave from a pipeline.',
+    inputSchema: schema({ pipeline: { type: 'string' } }, ['pipeline']),
+  },
+  {
+    name: 'workship_get_pipeline_task',
+    description: 'Get one pipeline task by id/key.',
+    inputSchema: schema({ task: { type: 'string' } }, ['task']),
+  },
+  {
+    name: 'workship_update_pipeline_task',
+    description: 'Patch a pipeline task state. Use with pipeline event logging.',
+    inputSchema: schema({
+      task: { type: 'string' },
+      patch: { type: 'object' },
+    }, ['task', 'patch']),
+  },
+  {
+    name: 'workship_add_pipeline_task_event',
+    description: 'Append an event to a pipeline task.',
+    inputSchema: schema({
+      task: { type: 'string' },
+      kind: { type: 'string' },
+      body_md: { type: 'string' },
+      payload: { type: 'object' },
+    }, ['task', 'kind']),
+  },
+];
+
+function fail(message, code = -32000) {
+  const err = new Error(message);
+  err.rpcCode = code;
+  return err;
+}
+
+function requireEnv(name) {
+  const value = process.env[name];
+  if (!value) throw fail(`missing ${name}`);
+  return value;
+}
+
+function adminUrl(path) {
+  if (typeof path !== 'string' || !path.startsWith('/api/admin/')) {
+    throw fail('only /api/admin/* relative paths are allowed');
+  }
+  const base = requireEnv('WORKSHIP_URL').replace(/\/+$/, '');
+  return new URL(path, `${base}/`).toString();
+}
+
+async function adminRequest(method, path, body) {
+  const headers = {
+    Authorization: `Bearer ${requireEnv('WORKSHIP_ADMIN_TOKEN')}`,
+  };
+  const init = { method, headers };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = typeof body === 'string' ? body : JSON.stringify(body);
+  }
+  const res = await fetch(adminUrl(path), init);
+  const text = await res.text();
+  if (!res.ok) {
+    throw fail(`Workship admin API ${method} ${path} failed: HTTP ${res.status} ${text.slice(0, 1000)}`);
+  }
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function cleanBody(args, keys) {
+  const body = {};
+  for (const key of keys) {
+    if (args[key] !== undefined) body[key] = args[key];
+  }
+  return body;
+}
+
+async function callTool(name, args = {}) {
+  switch (name) {
+    case 'workship_admin_request':
+      return adminRequest(args.method, args.path, args.body);
+    case 'workship_list_git_repos':
+      return adminRequest('GET', '/api/admin/mirrors');
+    case 'workship_create_planner_task':
+      return adminRequest('POST', '/api/admin/tasks/plan', cleanBody(args, ['title', 'brief_md', 'role', 'resources']));
+    case 'workship_create_worker_task':
+      return adminRequest('POST', '/api/admin/tasks', cleanBody(args, ['title', 'plan_md', 'role', 'resources', 'depends_on']));
+    case 'workship_get_task_status':
+      return adminRequest('GET', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/status`);
+    case 'workship_get_task_diff':
+      return adminRequest('GET', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/diff/${encodeURIComponent(args.repo)}`);
+    case 'workship_get_task_tmux':
+      return adminRequest('GET', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/tmux`);
+    case 'workship_approve_plan':
+      return adminRequest('POST', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/approve-plan`, cleanBody(args, ['plan_md', 'title', 'role', 'resources']));
+    case 'workship_revise_plan':
+      return adminRequest('POST', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/revise-plan`, cleanBody(args, ['feedback_md']));
+    case 'workship_revise_task':
+      return adminRequest('POST', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/revise`, cleanBody(args, ['feedback_md']));
+    case 'workship_reject_task':
+      return adminRequest('POST', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/reject`, {});
+    case 'workship_repair_worker_marker':
+      return adminRequest('POST', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/repair-worker-marker`, cleanBody(args, ['feedback_md']));
+    case 'workship_publish_done':
+      return adminRequest('POST', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/publish-done`, cleanBody(args, ['prs']));
+    case 'workship_mark_done':
+      return adminRequest('POST', `/api/admin/tasks/${encodeURIComponent(args.task_id)}/mark-done`, cleanBody(args, ['merge_commit', 'merged_at', 'note']));
+    case 'workship_list_projects':
+      return adminRequest('GET', '/api/admin/projects');
+    case 'workship_get_pipeline':
+      return adminRequest('GET', `/api/admin/pipelines/${encodeURIComponent(args.pipeline)}`);
+    case 'workship_list_pipeline_tasks': {
+      const qs = args.status ? `?status=${encodeURIComponent(args.status)}` : '';
+      return adminRequest('GET', `/api/admin/pipelines/${encodeURIComponent(args.pipeline)}/tasks${qs}`);
+    }
+    case 'workship_get_pipeline_next_actions':
+      return adminRequest('GET', `/api/admin/pipelines/${encodeURIComponent(args.pipeline)}/next-actions`);
+    case 'workship_get_pipeline_task':
+      return adminRequest('GET', `/api/admin/pipeline-tasks/${encodeURIComponent(args.task)}`);
+    case 'workship_update_pipeline_task':
+      return adminRequest('PATCH', `/api/admin/pipeline-tasks/${encodeURIComponent(args.task)}`, args.patch || {});
+    case 'workship_add_pipeline_task_event':
+      return adminRequest('POST', `/api/admin/pipeline-tasks/${encodeURIComponent(args.task)}/events`, cleanBody(args, ['kind', 'body_md', 'payload']));
+    default:
+      throw fail(`unknown tool: ${name}`, -32602);
+  }
+}
+
+function toolResult(value) {
+  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  return { content: [{ type: 'text', text }] };
+}
+
+function response(id, result) {
+  return { jsonrpc: '2.0', id, result };
+}
+
+function errorResponse(id, err) {
+  return {
+    jsonrpc: '2.0',
+    id,
+    error: {
+      code: err.rpcCode || -32000,
+      message: err.message || String(err),
+    },
+  };
+}
+
+async function handle(message) {
+  debugLog(`handle ${JSON.stringify({ id: message?.id, method: message?.method })}`);
+  if (!message || typeof message !== 'object') throw fail('invalid JSON-RPC message', -32600);
+  const { id, method, params = {} } = message;
+  if (!method) throw fail('missing method', -32600);
+
+  if (method.startsWith('notifications/')) return null;
+
+  switch (method) {
+    case 'initialize':
+      return response(id, {
+        protocolVersion: params.protocolVersion || PROTOCOL_VERSION,
+        capabilities: { tools: {} },
+        serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
+      });
+    case 'ping':
+      return response(id, {});
+    case 'tools/list':
+      return response(id, { tools: TOOLS });
+    case 'tools/call': {
+      const value = await callTool(params.name, params.arguments || {});
+      return response(id, toolResult(value));
+    }
+    default:
+      throw fail(`method not found: ${method}`, -32601);
+  }
+}
+
+function writeMessage(message) {
+  const json = JSON.stringify(message);
+  debugLog(`write ${JSON.stringify({ id: message?.id, method: message?.method, hasError: Boolean(message?.error) })}`);
+  if (outputFraming === 'ndjson') {
+    process.stdout.write(`${json}\n`);
+    return;
+  }
+  process.stdout.write(`Content-Length: ${Buffer.byteLength(json, 'utf8')}\r\n\r\n${json}`);
+}
+
+let buffer = Buffer.alloc(0);
+
+function readAvailableMessages() {
+  const messages = [];
+  while (true) {
+    const trimmedStart = buffer.toString('utf8', 0, Math.min(buffer.length, 32)).trimStart();
+    if (trimmedStart.startsWith('{')) {
+      const newline = buffer.indexOf('\n');
+      if (newline === -1) break;
+      const raw = buffer.slice(0, newline).toString('utf8').trim();
+      buffer = buffer.slice(newline + 1);
+      if (raw) {
+        outputFraming = 'ndjson';
+        messages.push(JSON.parse(raw));
+      }
+      continue;
+    }
+
+    let separator = Buffer.from('\r\n\r\n');
+    let headerEnd = buffer.indexOf(separator);
+    if (headerEnd === -1) {
+      separator = Buffer.from('\n\n');
+      headerEnd = buffer.indexOf(separator);
+    }
+    if (headerEnd === -1) break;
+    const header = buffer.slice(0, headerEnd).toString('utf8');
+    const match = /^Content-Length:\s*(\d+)$/im.exec(header);
+    if (!match) throw fail('missing Content-Length header', -32600);
+    const length = Number(match[1]);
+    const bodyStart = headerEnd + separator.length;
+    const bodyEnd = bodyStart + length;
+    if (buffer.length < bodyEnd) break;
+    const raw = buffer.slice(bodyStart, bodyEnd).toString('utf8');
+    buffer = buffer.slice(bodyEnd);
+    messages.push(JSON.parse(raw));
+  }
+  return messages;
+}
+
+process.stdin.on('data', (chunk) => {
+  debugLog(`stdin ${chunk.length} bytes ${JSON.stringify(chunk.toString('utf8').slice(0, 200))}`);
+  buffer = Buffer.concat([buffer, chunk]);
+  let messages;
+  try {
+    messages = readAvailableMessages();
+  } catch (err) {
+    writeMessage(errorResponse(null, err));
+    return;
+  }
+  for (const message of messages) {
+    handle(message)
+      .then((reply) => {
+        if (reply) writeMessage(reply);
+      })
+      .catch((err) => writeMessage(errorResponse(message.id ?? null, err)));
+  }
+});
+
+process.stdin.resume();

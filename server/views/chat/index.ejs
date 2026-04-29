@@ -1,0 +1,671 @@
+<%- include('../partials/header') %>
+
+<script>document.body.classList.add('chat-mode');</script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+
+<div class="chat-layout">
+
+<aside id="chat-sidebar" class="chat-sidebar">
+  <div class="chat-sidebar-head">
+    <h2>對話記錄</h2>
+    <button type="button" id="chat-sidebar-new" class="button" title="新對話">+ 新對話</button>
+  </div>
+  <ul id="chat-conv-list" class="chat-conv-list"></ul>
+</aside>
+
+<div class="chat-main">
+
+<div class="chat-title-bar">
+  <span id="chat-current-title" class="muted"></span>
+</div>
+
+<div id="chat-log" class="chat-log"></div>
+
+<form id="chat-form" class="chat-input">
+  <textarea id="chat-text" rows="3" placeholder="輸入訊息(Enter 送出、Shift+Enter 換行)"></textarea>
+  <button type="submit" class="button" id="chat-send">送出</button>
+</form>
+
+<div class="chat-toolbar chat-toolbar-bottom">
+  <label class="chat-inline">
+    <span class="chat-label">Provider</span>
+    <select id="chat-provider">
+      <% providers.forEach(p => { %>
+        <option value="<%= p.id %>"
+                data-model="<%= p.model %>"
+                data-configured="<%= p.configured ? '1' : '0' %>"
+                <%= p.id === defaultProvider ? 'selected' : '' %>>
+          <%= p.label %><%= p.configured ? '' : '(未設定)' %>
+        </option>
+      <% }) %>
+    </select>
+  </label>
+  <label class="chat-inline">
+    <span class="chat-label">模型</span>
+    <select id="chat-model"></select>
+  </label>
+  <label class="chat-inline chat-agent-label is-hidden" id="chat-agent-wrap">
+    <input type="checkbox" id="chat-agent"><span class="chat-label">Agent 模式</span>
+  </label>
+  <span class="spacer"></span>
+  <button type="button" id="chat-export" class="button chat-btn-sm">匯出</button>
+  <button type="button" id="chat-new" class="button chat-btn-sm">新對話</button>
+</div>
+
+</div> <!-- /.chat-main -->
+</div> <!-- /.chat-layout -->
+
+<script>
+(function () {
+  const providerSel = document.getElementById('chat-provider');
+  const modelSel    = document.getElementById('chat-model');
+  // Providers with a dynamic model-listing endpoint. Others fall back to the
+  // single configured default model from settings.
+  const DYNAMIC_PROVIDERS = {
+    ollama:    '/settings/ollama-models',
+    gemini:    '/settings/gemini-models',
+    anthropic: '/settings/anthropic-models',
+    openai:    '/settings/openai-models',
+    glm:       '/settings/glm-models',
+  };
+  const logEl       = document.getElementById('chat-log');
+  const form        = document.getElementById('chat-form');
+  const textEl      = document.getElementById('chat-text');
+  const sendBtn     = document.getElementById('chat-send');
+  const newBtn      = document.getElementById('chat-new');
+
+  // Conversation state — memory only, cleared on reload.
+  let messages = [];
+  // Full transcript including thinking / tool_call / tool_result for export.
+  // Each turn: { role: 'user'|'assistant', ts, provider?, model?, agent?, events: [...] }
+  // Event shapes: {type:'text', text} | {type:'thinking', text} |
+  //               {type:'tool_call', id, name, input} |
+  //               {type:'tool_result', id, preview, error, truncated}
+  let transcript = [];
+  let currentTurn = null;
+  let inFlight = false;
+  // AbortController for the in-flight /chat/stream fetch. Aborted when the
+  // user switches topic / resets / closes — server's res.on('close') will
+  // flush whatever events it accumulated so partial replies persist.
+  let inFlightController = null;
+
+  const agentWrap = document.getElementById('chat-agent-wrap');
+  const agentChk  = document.getElementById('chat-agent');
+
+  const PREF_KEY = 'workship.chat.prefs.v1';
+  let loadedPrefs = { modelByProvider: {} };
+
+  function loadPrefs() {
+    try {
+      const raw = localStorage.getItem(PREF_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (p.provider && [...providerSel.options].some(o => o.value === p.provider)) {
+        providerSel.value = p.provider;
+      }
+      if (typeof p.agent === 'boolean') agentChk.checked = p.agent;
+      if (p.modelByProvider && typeof p.modelByProvider === 'object') {
+        loadedPrefs.modelByProvider = p.modelByProvider;
+      }
+    } catch (_) { /* ignore corrupt prefs */ }
+  }
+
+  function savePrefs() {
+    try {
+      loadedPrefs.modelByProvider[providerSel.value] = modelSel.value;
+      localStorage.setItem(PREF_KEY, JSON.stringify({
+        provider: providerSel.value,
+        agent: !!agentChk.checked,
+        modelByProvider: loadedPrefs.modelByProvider,
+      }));
+    } catch (_) { /* storage quota or disabled */ }
+  }
+
+  function setModelOptions(values, preferred) {
+    modelSel.innerHTML = '';
+    const uniq = Array.from(new Set(values.filter(Boolean)));
+    if (preferred && !uniq.includes(preferred)) uniq.unshift(preferred);
+    for (const v of uniq) {
+      const opt = document.createElement('option');
+      opt.value = v; opt.textContent = v;
+      modelSel.appendChild(opt);
+    }
+    if (preferred && uniq.includes(preferred)) modelSel.value = preferred;
+  }
+
+  async function loadModelsForProvider() {
+    const provider = providerSel.value;
+    const defaultModel = providerSel.selectedOptions[0]?.dataset.model || '';
+    const preferred = (loadedPrefs.modelByProvider && loadedPrefs.modelByProvider[provider]) || defaultModel;
+    if (!DYNAMIC_PROVIDERS[provider]) {
+      // Static: only the configured default is selectable.
+      setModelOptions(defaultModel ? [defaultModel] : [], preferred);
+      return;
+    }
+    // Show preferred immediately so the UI isn't blank while we fetch.
+    setModelOptions([preferred || defaultModel].filter(Boolean), preferred);
+    try {
+      const r = await fetch(DYNAMIC_PROVIDERS[provider]);
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.error || ('HTTP ' + r.status));
+      setModelOptions(body.models, preferred);
+    } catch (err) {
+      // Leave the fallback in place; no alert spam in chat.
+    }
+  }
+
+  function syncModelField() {
+    loadModelsForProvider();
+    const agentCapable = providerSel.value === 'anthropic' || providerSel.value === 'ollama' || providerSel.value === 'gemini' || providerSel.value === 'glm';
+    agentWrap.classList.toggle('is-hidden', !agentCapable);
+    if (!agentCapable) agentChk.checked = false;
+  }
+  loadPrefs();
+  providerSel.addEventListener('change', syncModelField);
+  syncModelField();
+
+  function addMessageEl(role) {
+    const div = document.createElement('div');
+    div.className = 'chat-msg chat-msg-' + role;
+    const label = document.createElement('div');
+    label.className = 'chat-role';
+    label.textContent = role === 'user' ? '你' : (role === 'assistant' ? 'AI' : role);
+    const body = document.createElement('div');
+    body.className = 'chat-body';
+    div.appendChild(label);
+    div.appendChild(body);
+    logEl.appendChild(div);
+    logEl.scrollTop = logEl.scrollHeight;
+    return body;
+  }
+
+  // -------------------------------------------------------------------------
+  // Conversation history — sidebar, hydration, persistence
+  // -------------------------------------------------------------------------
+  let currentConvId = null;
+  const convListEl = document.getElementById('chat-conv-list');
+  const currentTitleEl = document.getElementById('chat-current-title');
+
+  function resetConversation() {
+    try { inFlightController?.abort(); } catch (_) { /* ignore */ }
+    inFlightController = null;
+    messages = [];
+    transcript = [];
+    currentTurn = null;
+    currentConvId = null;
+    currentTitleEl.textContent = '';
+    // Clear DOM by removing child nodes — avoid HTML injection sink.
+    while (logEl.firstChild) logEl.removeChild(logEl.firstChild);
+    highlightCurrent();
+  }
+  newBtn.addEventListener('click', resetConversation);
+  document.getElementById('chat-sidebar-new').addEventListener('click', resetConversation);
+
+  function fmtShortDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso.replace(' ', 'T') + 'Z');
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    if (sameDay) return d.toTimeString().slice(0, 5);
+    return (d.getMonth() + 1) + '/' + d.getDate();
+  }
+
+  function highlightCurrent() {
+    for (const li of convListEl.querySelectorAll('li')) {
+      li.classList.toggle('active', Number(li.dataset.id) === currentConvId);
+    }
+  }
+
+  function renderConvList(convs) {
+    convListEl.innerHTML = '';
+    for (const c of convs) {
+      const li = document.createElement('li');
+      li.dataset.id = c.id;
+      li.className = 'chat-conv-item';
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'chat-conv-title';
+      titleSpan.textContent = c.title || '未命名';
+      titleSpan.title = c.title || '';
+      const dateSpan = document.createElement('span');
+      dateSpan.className = 'chat-conv-date';
+      dateSpan.textContent = fmtShortDate(c.updated_at);
+      const actions = document.createElement('span');
+      actions.className = 'chat-conv-actions';
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button'; renameBtn.textContent = '改名'; renameBtn.className = 'chat-conv-btn';
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button'; delBtn.textContent = '刪'; delBtn.className = 'chat-conv-btn chat-conv-del';
+      actions.appendChild(renameBtn); actions.appendChild(delBtn);
+      li.appendChild(titleSpan);
+      li.appendChild(dateSpan);
+      li.appendChild(actions);
+      li.addEventListener('click', (e) => {
+        if (e.target.closest('.chat-conv-actions')) return;
+        loadConversation(c.id);
+      });
+      renameBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const next = prompt('新標題', c.title || '');
+        if (next == null) return;
+        const r = await fetch('/chat/conversations/' + c.id, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ title: next }),
+        });
+        if (r.ok) { await refreshConvList(); if (currentConvId === c.id) currentTitleEl.textContent = next; }
+      });
+      delBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!confirm('刪除對話「' + (c.title || '') + '」?')) return;
+        const r = await fetch('/chat/conversations/' + c.id, { method: 'DELETE' });
+        if (r.ok) {
+          if (currentConvId === c.id) resetConversation();
+          await refreshConvList();
+        }
+      });
+      convListEl.appendChild(li);
+    }
+    highlightCurrent();
+  }
+
+  async function refreshConvList() {
+    try {
+      const r = await fetch('/chat/conversations');
+      const body = await r.json();
+      if (r.ok) renderConvList(body.conversations || []);
+    } catch (_) {}
+  }
+
+  async function loadConversation(id) {
+    try {
+      const r = await fetch('/chat/conversations/' + id);
+      if (!r.ok) return;
+      const conv = await r.json();
+      resetConversation();
+      currentConvId = conv.id;
+      currentTitleEl.textContent = conv.title || '';
+      // Restore provider/model/agent selection if present.
+      if (conv.provider && [...providerSel.options].some(o => o.value === conv.provider)) {
+        providerSel.value = conv.provider;
+        syncModelField();
+      }
+      if (conv.model) modelSel.value = conv.model;
+      if (typeof conv.agent === 'boolean') agentChk.checked = conv.agent;
+
+      for (const m of conv.messages || []) {
+        replayMessage(m);
+      }
+      highlightCurrent();
+      logEl.scrollTop = logEl.scrollHeight;
+    } catch (_) {}
+  }
+
+  // Replay a stored message into both DOM (bubble + events) and in-memory state.
+  function replayMessage(msg) {
+    if (msg.role === 'user') {
+      const text = (msg.events || []).map(e => e.text || '').join('');
+      const body = addMessageEl('user');
+      body.textContent = text;
+      messages.push({ role: 'user', content: text });
+      transcript.push({ role: 'user', ts: msg.ts, events: msg.events || [{ type: 'text', text }] });
+      return;
+    }
+    const target = addMessageEl('assistant');
+    const pendingToolPre = new Map();
+    let assistantText = '';
+    for (const ev of msg.events || []) {
+      if (ev.type === 'text') {
+        appendText(target, ev.text || '');
+        assistantText += ev.text || '';
+      } else if (ev.type === 'thinking') {
+        appendThinkingBlock(target, ev.text || '');
+      } else if (ev.type === 'tool_call') {
+        const pre = appendToolBlock(target, { name: ev.name, input: ev.input });
+        pendingToolPre.set(ev.id, pre);
+      } else if (ev.type === 'tool_result') {
+        const pre = pendingToolPre.get(ev.id);
+        if (pre) {
+          pre.textContent = (ev.error ? '[error] ' : '') + (ev.preview || '(no output)');
+          if (ev.truncated) pre.textContent += '\n…[truncated]';
+        }
+      }
+    }
+    if (assistantText.length) messages.push({ role: 'assistant', content: assistantText });
+    transcript.push({
+      role: 'assistant', ts: msg.ts, events: msg.events || [],
+    });
+  }
+
+  async function ensureConversation(firstUserText) {
+    if (currentConvId) return currentConvId;
+    const title = (firstUserText || '').trim().slice(0, 40) || '新對話';
+    const r = await fetch('/chat/conversations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title,
+        provider: providerSel.value,
+        model: modelSel.value || null,
+        agent: !!agentChk.checked,
+      }),
+    });
+    if (!r.ok) return null;
+    const c = await r.json();
+    currentConvId = c.id;
+    currentTitleEl.textContent = c.title || '';
+    await refreshConvList();
+    return currentConvId;
+  }
+
+  async function persistMessage(role, events) {
+    if (!currentConvId) return;
+    try {
+      await fetch('/chat/conversations/' + currentConvId + '/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ role, events }),
+      });
+    } catch (_) {}
+  }
+
+  refreshConvList();
+
+  function fmtTs(iso) {
+    return iso.replace('T', ' ').replace(/\.\d+Z$/, 'Z');
+  }
+
+  function buildMarkdown() {
+    const lines = [];
+    lines.push('# Chat Export');
+    lines.push('');
+    lines.push('- Exported: ' + new Date().toISOString());
+    lines.push('- Turns: ' + transcript.length);
+    lines.push('');
+    for (const turn of transcript) {
+      lines.push('---');
+      lines.push('');
+      if (turn.role === 'user') {
+        lines.push('## 👤 User — ' + fmtTs(turn.ts));
+        lines.push('');
+        lines.push(turn.events.map(e => e.text).join(''));
+        lines.push('');
+        continue;
+      }
+      const meta = [turn.provider, turn.model, turn.agent ? 'agent' : null]
+        .filter(Boolean).join(' · ');
+      lines.push('## 🤖 Assistant — ' + fmtTs(turn.ts) + (meta ? '  _(' + meta + ')_' : ''));
+      lines.push('');
+      for (const ev of turn.events) {
+        if (ev.type === 'thinking') {
+          lines.push('<details><summary>💭 Thinking</summary>');
+          lines.push('');
+          lines.push('```');
+          lines.push(ev.text);
+          lines.push('```');
+          lines.push('');
+          lines.push('</details>');
+          lines.push('');
+        } else if (ev.type === 'tool_call') {
+          lines.push('### 🔧 Tool: `' + ev.name + '`');
+          lines.push('');
+          lines.push('**Input:**');
+          lines.push('```json');
+          lines.push(JSON.stringify(ev.input || {}, null, 2));
+          lines.push('```');
+          lines.push('');
+        } else if (ev.type === 'tool_result') {
+          lines.push('**Output' + (ev.error ? ' (error)' : '') + (ev.truncated ? ' [truncated]' : '') + ':**');
+          lines.push('```');
+          lines.push(ev.preview || '(no output)');
+          lines.push('```');
+          lines.push('');
+        } else if (ev.type === 'text') {
+          lines.push(ev.text);
+          lines.push('');
+        }
+      }
+    }
+    return lines.join('\n');
+  }
+
+  function exportChat() {
+    if (transcript.length === 0) { alert('沒有對話可以匯出'); return; }
+    const md = buildMarkdown();
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace(/Z$/, '');
+    a.href = url;
+    a.download = 'chat-' + stamp + '.md';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+  document.getElementById('chat-export').addEventListener('click', exportChat);
+
+  // Assistant bubbles can hold a sequence of blocks: text segments and
+  // tool-use blocks (agent mode). We append to a running text node when
+  // consecutive text arrives, and start a fresh text node after a tool
+  // block so ordering is preserved.
+  // Markdown renderer — marked + DOMPurify guard against XSS from LLM output.
+  function renderMarkdown(src) {
+    if (typeof marked === 'undefined' || typeof DOMPurify === 'undefined') return null;
+    try {
+      return DOMPurify.sanitize(marked.parse(src, { breaks: true, gfm: true }));
+    } catch (_) { return null; }
+  }
+
+  function appendText(target, text) {
+    let tail = target.lastChild;
+    if (!tail || !tail.classList || !tail.classList.contains('chat-text-run')) {
+      tail = document.createElement('div');
+      tail.className = 'chat-text-run md-content';
+      tail.dataset.raw = '';
+      target.appendChild(tail);
+    }
+    tail.dataset.raw += text;
+    const html = renderMarkdown(tail.dataset.raw);
+    if (html !== null) {
+      tail.innerHTML = html;
+      tail.classList.add('md-rendered');
+    } else {
+      tail.textContent = tail.dataset.raw;
+      tail.classList.remove('md-rendered');
+    }
+  }
+
+  function appendThinkingBlock(target, text) {
+    const block = document.createElement('details');
+    block.className = 'chat-thinking';
+    const sum = document.createElement('summary');
+    sum.textContent = '💭 思考過程';
+    block.appendChild(sum);
+    const pre = document.createElement('pre');
+    pre.className = 'chat-thinking-text';
+    pre.textContent = text;
+    block.appendChild(pre);
+    target.appendChild(block);
+  }
+
+  function appendToolBlock(target, call) {
+    const block = document.createElement('details');
+    block.className = 'chat-tool';
+    const sum = document.createElement('summary');
+    sum.textContent = '🔧 ' + call.name + '(' + JSON.stringify(call.input || {}) + ')';
+    block.appendChild(sum);
+    const pre = document.createElement('pre');
+    pre.className = 'chat-tool-output';
+    pre.textContent = '(running…)';
+    block.appendChild(pre);
+    target.appendChild(block);
+    return pre;
+  }
+
+  async function streamReply(body) {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    const target = addMessageEl('assistant');
+    const pendingTool = new Map(); // id -> <pre> element awaiting result
+    let accumulatedText = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.search(/\r?\n\r?\n/)) !== -1) {
+        const frame = buf.slice(0, idx);
+        buf = buf.slice(idx).replace(/^\r?\n\r?\n/, '');
+        for (const line of frame.split(/\r?\n/)) {
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trimStart();
+          if (payload === '[DONE]') return accumulatedText;
+          try {
+            const ev = JSON.parse(payload);
+            if (typeof ev.delta === 'string') {
+              appendText(target, ev.delta);
+              accumulatedText += ev.delta;
+              if (currentTurn) {
+                const last = currentTurn.events[currentTurn.events.length - 1];
+                if (last && last.type === 'text') last.text += ev.delta;
+                else currentTurn.events.push({ type: 'text', text: ev.delta });
+              }
+            } else if (typeof ev.thinking === 'string') {
+              appendThinkingBlock(target, ev.thinking);
+              if (currentTurn) currentTurn.events.push({ type: 'thinking', text: ev.thinking });
+            } else if (ev.tool_call) {
+              const pre = appendToolBlock(target, ev.tool_call);
+              pendingTool.set(ev.tool_call.id, pre);
+              if (currentTurn) currentTurn.events.push({
+                type: 'tool_call',
+                id: ev.tool_call.id,
+                name: ev.tool_call.name,
+                input: ev.tool_call.input,
+              });
+            } else if (ev.tool_result) {
+              const pre = pendingTool.get(ev.tool_result.id);
+              if (pre) {
+                pre.textContent = (ev.tool_result.error ? '[error] ' : '')
+                  + (ev.tool_result.preview || '(no output)');
+                if (ev.tool_result.truncated) pre.textContent += '\n…[truncated]';
+                pendingTool.delete(ev.tool_result.id);
+              }
+              if (currentTurn) currentTurn.events.push({
+                type: 'tool_result',
+                id: ev.tool_result.id,
+                preview: ev.tool_result.preview,
+                error: ev.tool_result.error,
+                truncated: ev.tool_result.truncated,
+              });
+            } else if (ev.error) {
+              appendText(target, '\n[錯誤] ' + ev.error);
+              if (currentTurn) currentTurn.events.push({ type: 'text', text: '\n[錯誤] ' + ev.error });
+            }
+            logEl.scrollTop = logEl.scrollHeight;
+          } catch (_) { /* skip malformed frame */ }
+        }
+      }
+    }
+    return accumulatedText;
+  }
+
+  async function submit() {
+    if (inFlight) return;
+    const text = textEl.value.trim();
+    if (!text) return;
+    const provider = providerSel.value;
+
+    // Render user bubble first.
+    const userBody = addMessageEl('user');
+    userBody.textContent = text;
+    messages.push({ role: 'user', content: text });
+    const userEvents = [{ type: 'text', text }];
+    transcript.push({ role: 'user', ts: new Date().toISOString(), events: userEvents });
+    textEl.value = '';
+    savePrefs();
+
+    // Lazy-create conversation on first message; then persist user turn.
+    await ensureConversation(text);
+    // Await so the user row lands (and takes a smaller chat_messages.id)
+    // before /chat/stream inserts the assistant row — otherwise SQLite
+    // serialization can flip the order and loadConversation (ORDER BY id)
+    // will render assistant before user.
+    await persistMessage('user', userEvents);
+
+    // Snapshot conversation id so later refreshConvList() calls survive a
+    // topic switch mid-stream. The server now owns assistant persistence,
+    // keyed off this id.
+    const convIdForTurn = currentConvId;
+
+    inFlight = true;
+    sendBtn.disabled = true;
+    currentTurn = {
+      role: 'assistant',
+      ts: new Date().toISOString(),
+      provider,
+      model: modelSel.value || providerSel.selectedOptions[0]?.dataset.model || '',
+      agent: !!agentChk.checked,
+      events: [],
+    };
+    transcript.push(currentTurn);
+    const controller = new AbortController();
+    inFlightController = controller;
+    try {
+      const resp = await fetch('/chat/stream', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          provider,
+          model: modelSel.value || undefined,
+          messages,
+          agent: !!agentChk.checked,
+          conversation_id: convIdForTurn,
+        }),
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        const errTarget = addMessageEl('assistant');
+        const errMsg = '[錯誤] ' + resp.status + ' ' + errBody;
+        errTarget.textContent = errMsg;
+        if (currentTurn) currentTurn.events.push({ type: 'text', text: errMsg });
+        return;
+      }
+      const assistantText = await streamReply(resp.body);
+      if (assistantText && assistantText.length) {
+        messages.push({ role: 'assistant', content: assistantText });
+      }
+    } catch (err) {
+      const errTarget = addMessageEl('assistant');
+      const errMsg = '[錯誤] ' + (err && err.message ? err.message : String(err));
+      errTarget.textContent = errMsg;
+      if (currentTurn) currentTurn.events.push({ type: 'text', text: errMsg });
+    } finally {
+      // Server owns assistant persistence now (see chat.js /stream). Just
+      // refresh sidebar so updated_at ordering stays fresh.
+      if (inFlightController === controller) inFlightController = null;
+      refreshConvList();
+      inFlight = false;
+      currentTurn = null;
+      sendBtn.disabled = false;
+      textEl.focus();
+    }
+  }
+
+  form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+  textEl.addEventListener('keydown', (e) => {
+    // Skip while IME is composing — Enter there means "commit candidate"
+    // (e.g. 注音 選字), not "send". Browsers report this via isComposing
+    // or legacy keyCode 229.
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  });
+})();
+</script>
+
+<%- include('../partials/footer') %>

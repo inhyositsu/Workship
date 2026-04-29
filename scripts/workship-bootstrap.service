@@ -1,0 +1,16 @@
+[Unit]
+Description=Workship Worker Bootstrap
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/workship-task.env
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/workship-bootstrap.sh
+RemainAfterExit=yes
+EnvironmentFile=/etc/workship-task.env
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,65 @@
+services:
+  workship-web:
+    image: workship-web:local
+    build:
+      context: .
+      dockerfile: docker/workship-web.Dockerfile
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      WORKSHIP_BIND: 0.0.0.0
+      WORKSHIP_WORKER_RUNTIME: docker
+      WORKSHIP_BASE_URL: http://workship-web:3000
+      WORKSHIP_GIT_URL: http://workship-git:9418
+      WORKSHIP_DOCKER_WORKER_IMAGE: workship-worker:local
+      WORKSHIP_DOCKER_NETWORK: ${WORKSHIP_COMPOSE_NETWORK:-workship_default}
+      WORKSHIP_REPOS_DIR: /workship/repos
+      WORKSHIP_HOST_WORKSHIP_PATH: ${WORKSHIP_HOST_WORKSHIP_PATH:-${PWD}}
+      WORKSHIP_USER_GIT_URL: ${WORKSHIP_USER_GIT_URL:-http://localhost:9418}
+      WORKSHIP_ADMIN_TOKEN: ${WORKSHIP_ADMIN_TOKEN:-}
+      WORKSHIP_DISABLE_DISPATCHER: ${WORKSHIP_DISABLE_DISPATCHER:-0}
+    volumes:
+      - workship-data:/app/data
+      - workship-repos:/workship/repos
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/favicon.ico', r => process.exit(r.statusCode >= 200 && r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  workship-git:
+    image: workship-git:local
+    build:
+      context: .
+      dockerfile: docker/workship-git.Dockerfile
+    depends_on:
+      workship-web:
+        condition: service_healthy
+    entrypoint: ["node", "scripts/workship-git-http-service.js"]
+    environment:
+      WORKSHIP_GIT_HTTP_HOST: 0.0.0.0
+      WORKSHIP_GIT_HTTP_PORT: 9418
+      WORKSHIP_GIT_ALLOW_ANON: ${WORKSHIP_GIT_ALLOW_ANON:-1}
+      WORKSHIP_REPOS_DIR: /workship/repos
+    volumes:
+      - workship-data:/app/data
+      - workship-repos:/workship/repos
+    ports:
+      - "127.0.0.1:9418:9418"
+
+  workship-worker:
+    image: workship-worker:local
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile
+    entrypoint: ["/bin/true"]
+
+volumes:
+  workship-data:
+  workship-repos:
+
+networks:
+  default:
+    name: ${WORKSHIP_COMPOSE_NETWORK:-workship_default}

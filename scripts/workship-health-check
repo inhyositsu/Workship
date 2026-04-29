@@ -1,0 +1,396 @@
+#!/usr/bin/env node
+
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+
+const { db } = require(path.join(__dirname, '..', 'server', 'db'));
+
+const args = new Set(process.argv.slice(2));
+const jsonMode = args.has('--json');
+
+if (args.size > 1 || (args.size === 1 && !jsonMode)) {
+  console.error('Usage: scripts/workship-health-check [--json]');
+  process.exit(2);
+}
+
+const checks = [];
+
+function pushCheck(id, status, message) {
+  checks.push({ id, status, message });
+}
+
+function addCheck(id, status, message) {
+  pushCheck(id, status, message);
+  if (!jsonMode) {
+    console.log(`${status} ${id}: ${message}`);
+  }
+}
+
+function tryGetSetting(key, fallback = '') {
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    return row?.value ?? fallback;
+  } catch (err) {
+    return fallback;
+  }
+}
+
+function getAdminEnv() {
+  const workshipUrl = String(process.env.WORKSHIP_URL || '').trim().replace(/\/+$/, '');
+  const adminToken = String(process.env.WORKSHIP_ADMIN_TOKEN || '').trim();
+  return { workshipUrl, adminToken };
+}
+
+function isBlank(value) {
+  return !String(value || '').trim();
+}
+
+function isValidUrl(value) {
+  try {
+    return new URL(String(value)).toString();
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackHost(hostname) {
+  return ['localhost', '127.0.0.1', '::1'].includes(String(hostname || '').toLowerCase());
+}
+
+function parseHost(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return '';
+  }
+}
+
+function commandVersion(command, args) {
+  try {
+    return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+async function fetchText(url, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs || 8000);
+  try {
+    const response = await fetch(url, {
+      method: options.method || 'GET',
+      headers: options.headers || {},
+      signal: controller.signal,
+      redirect: 'manual',
+    });
+    const text = await response.text();
+    return { response, text };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchAdminJson(urlPath) {
+  const { workshipUrl, adminToken } = getAdminEnv();
+  if (isBlank(workshipUrl) || isBlank(adminToken)) return null;
+
+  try {
+    const { response, text } = await fetchText(`${workshipUrl}${urlPath}`, {
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      return { ok: false, status: response.status, text };
+    }
+
+    return { ok: true, value: JSON.parse(text) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+async function checkAdminApi(id, urlPath, label, options = {}) {
+  const { workshipUrl, adminToken } = getAdminEnv();
+  if (isBlank(workshipUrl) || isBlank(adminToken)) {
+    addCheck(id, 'WARN', `skipped ${label}; WORKSHIP_URL or WORKSHIP_ADMIN_TOKEN missing`);
+    return;
+  }
+
+  try {
+    const { response, text } = await fetchText(`${workshipUrl}${urlPath}`, {
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+      },
+    });
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        addCheck(id, 'FAIL', `${label} rejected authentication (HTTP ${response.status})`);
+      } else {
+        addCheck(id, 'FAIL', `${label} request failed (HTTP ${response.status})`);
+      }
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      addCheck(id, 'FAIL', `${label} returned non-JSON response`);
+      return;
+    }
+
+    if (Array.isArray(parsed)) {
+      if (parsed.length === 0 && options.emptyArrayStatus) {
+        addCheck(
+          id,
+          options.emptyArrayStatus,
+          options.emptyArrayMessage || `${label} reachable but returned no rows`,
+        );
+        return;
+      }
+
+      addCheck(id, 'PASS', `${label} reachable (${parsed.length} item${parsed.length === 1 ? '' : 's'})`);
+      return;
+    }
+
+    addCheck(id, 'PASS', `${label} reachable`);
+  } catch (err) {
+    addCheck(id, 'FAIL', `${label} unreachable: ${err.message}`);
+  }
+}
+
+function resolveGitDataPlaneCandidate() {
+  const envGitUrl = String(process.env.WORKSHIP_GIT_URL || '').trim().replace(/\/+$/, '');
+  if (envGitUrl) {
+    return { candidate: envGitUrl, source: 'env.WORKSHIP_GIT_URL' };
+  }
+
+  const workerGitBaseUrl = String(tryGetSetting('worker_git_base_url', '') || '').trim().replace(/\/+$/, '');
+  if (workerGitBaseUrl) {
+    return { candidate: workerGitBaseUrl, source: 'settings.worker_git_base_url' };
+  }
+
+  const workshipBaseUrl = String(tryGetSetting('workship_base_url', '') || '').trim().replace(/\/+$/, '');
+  if (workshipBaseUrl) {
+    return { candidate: `${workshipBaseUrl}/git`, source: 'settings.workship_base_url+git' };
+  }
+
+  return { candidate: '', source: 'unconfigured' };
+}
+
+async function getMirrorRowsForProbe() {
+  let remoteMirrors = null;
+  try {
+    remoteMirrors = await fetchAdminJson('/api/admin/mirrors');
+  } catch {
+    remoteMirrors = null;
+  }
+  if (remoteMirrors?.ok && Array.isArray(remoteMirrors.value)) {
+    return remoteMirrors.value;
+  }
+
+  try {
+    return db.prepare(`
+      SELECT name, github_url, local_path, default_branch
+      FROM mirrors ORDER BY name
+    `).all();
+  } catch {
+    return [];
+  }
+}
+
+function selectProbeMirror(rows) {
+  for (const row of rows || []) {
+    const name = String(row?.name || '').trim();
+    if (/^[A-Za-z0-9._-]+$/.test(name)) {
+      return name;
+    }
+  }
+  return '';
+}
+
+async function checkGitReachability() {
+  const { candidate, source } = resolveGitDataPlaneCandidate();
+
+  if (isBlank(candidate)) {
+    addCheck(
+      'git.data_plane',
+      'WARN',
+      'no git base URL configured; endpoint-specific validation requires a registered Workship Git Repo',
+    );
+    return;
+  }
+
+  const mirrors = await getMirrorRowsForProbe();
+  const mirrorName = selectProbeMirror(mirrors);
+  if (!mirrorName) {
+    addCheck(
+      'git.data_plane',
+      'WARN',
+      `resolved ${source} but no registered Workship Git Repos are available; endpoint-specific validation requires a repo`,
+    );
+    return;
+  }
+
+  const probeUrl = `${candidate}/${mirrorName}.git/info/refs?service=git-upload-pack`;
+  try {
+    const { response } = await fetchText(probeUrl, { method: 'GET', timeoutMs: 5000 });
+    if (response.status >= 500) {
+      addCheck(
+        'git.data_plane',
+        'FAIL',
+        `git data plane returned HTTP ${response.status} for Workship Git Repo ${mirrorName} via ${source}`,
+      );
+      return;
+    }
+
+    const status = response.ok ? 'PASS' : 'WARN';
+    const qualifier = response.ok ? 'reached' : 'responded';
+    addCheck(
+      'git.data_plane',
+      status,
+      `git data plane ${qualifier} Workship Git Repo ${mirrorName} via ${source} (HTTP ${response.status})`,
+    );
+  } catch (err) {
+    addCheck(
+      'git.data_plane',
+      'FAIL',
+      `git data plane unreachable for Workship Git Repo ${mirrorName} via ${source}: ${err.message}`,
+    );
+  }
+}
+
+function checkEnv() {
+  const workshipUrl = String(process.env.WORKSHIP_URL || '').trim();
+  const adminToken = String(process.env.WORKSHIP_ADMIN_TOKEN || '').trim();
+
+  addCheck(
+    'env.workship_url',
+    workshipUrl ? 'PASS' : 'FAIL',
+    workshipUrl ? 'WORKSHIP_URL is set' : 'WORKSHIP_URL is missing',
+  );
+
+  addCheck(
+    'env.admin_token',
+    adminToken ? 'PASS' : 'FAIL',
+    adminToken ? 'WORKSHIP_ADMIN_TOKEN is set' : 'WORKSHIP_ADMIN_TOKEN is missing',
+  );
+}
+
+function checkLocalCommands() {
+  const nodeVersion = commandVersion('node', ['--version']);
+  addCheck('node.cli', nodeVersion ? 'PASS' : 'WARN', nodeVersion ? `node ${nodeVersion}` : 'node command unavailable');
+
+  const gitVersion = commandVersion('git', ['--version']);
+  addCheck('git.cli', gitVersion ? 'PASS' : 'WARN', gitVersion ? gitVersion : 'git command unavailable');
+}
+
+function checkRuntimeSelection() {
+  const selectedRuntimeId = String(tryGetSetting('worker_runtime', 'pve') || '').trim() || 'pve';
+  if (!['pve', 'docker'].includes(selectedRuntimeId)) {
+    addCheck('runtime.selected', 'FAIL', `selected worker runtime is invalid: ${selectedRuntimeId}`);
+    return;
+  }
+
+  addCheck('runtime.selected', 'PASS', `selected worker runtime: ${selectedRuntimeId}`);
+
+  if (selectedRuntimeId === 'pve') {
+    const pveHost = String(tryGetSetting('pve_host', '') || '').trim();
+    const pveTemplateId = String(tryGetSetting('pve_template_id', '') || '').trim();
+    if (isBlank(pveHost) || isBlank(pveTemplateId)) {
+      addCheck(
+        'runtime.selected.capabilities',
+        'WARN',
+        'pve runtime selected but pve_host or pve_template_id is not configured',
+      );
+    } else {
+      addCheck('runtime.selected.capabilities', 'PASS', 'pve runtime has host and template configured');
+    }
+  } else {
+    addCheck('runtime.selected.capabilities', 'PASS', 'docker runtime selected');
+  }
+}
+
+function checkSettings() {
+  const workshipBaseUrl = String(tryGetSetting('workship_base_url', '') || '').trim();
+  const workshipBaseUrlParsed = isValidUrl(workshipBaseUrl);
+  if (!workshipBaseUrlParsed) {
+    addCheck('settings.workship_base_url', 'FAIL', 'workship_base_url is missing or invalid');
+  } else {
+    const hostname = parseHost(workshipBaseUrlParsed);
+    const selectedRuntimeId = String(tryGetSetting('worker_runtime', 'pve') || '').trim() || 'pve';
+    const status = selectedRuntimeId === 'pve' && isLoopbackHost(hostname) ? 'WARN' : 'PASS';
+    const suffix = status === 'WARN'
+      ? 'pve workers cannot callback to a loopback workship_base_url'
+      : 'configured';
+    addCheck('settings.workship_base_url', status, `${workshipBaseUrlParsed} (${suffix})`);
+  }
+
+  const workerGitBaseUrl = String(tryGetSetting('worker_git_base_url', '') || '').trim();
+  if (isBlank(workerGitBaseUrl)) {
+    addCheck(
+      'settings.worker_git_base_url',
+      'WARN',
+      'worker_git_base_url is empty; worker payloads will fall back to workship_base_url/git',
+    );
+  } else if (!isValidUrl(workerGitBaseUrl)) {
+    addCheck('settings.worker_git_base_url', 'FAIL', 'worker_git_base_url is invalid');
+  } else {
+    addCheck('settings.worker_git_base_url', 'PASS', `${workerGitBaseUrl} configured`);
+  }
+}
+
+function checkDockerCli() {
+  const selectedRuntimeId = String(tryGetSetting('worker_runtime', 'pve') || '').trim() || 'pve';
+  const dockerVersion = commandVersion('docker', ['version', '--format', '{{.Server.Version}}']);
+  if (dockerVersion) {
+    addCheck('docker.cli', 'PASS', `docker ${dockerVersion}`);
+    return;
+  }
+  if (selectedRuntimeId === 'docker') {
+    addCheck('docker.cli', 'FAIL', 'docker CLI or daemon is unavailable while worker_runtime=docker');
+    return;
+  }
+  addCheck('docker.cli', 'WARN', 'docker CLI or daemon is unavailable');
+}
+
+async function main() {
+  checkEnv();
+  checkLocalCommands();
+  checkRuntimeSelection();
+  checkSettings();
+  checkDockerCli();
+  await checkAdminApi('api.projects', '/api/admin/projects', 'admin projects');
+  await checkAdminApi('api.mirrors', '/api/admin/mirrors', 'admin Git Repos', {
+    emptyArrayStatus: 'WARN',
+    emptyArrayMessage: 'admin Git Repos reachable but no repos are configured',
+  });
+  await checkGitReachability();
+
+  const failCount = checks.filter((check) => check.status === 'FAIL').length;
+  const warnCount = checks.filter((check) => check.status === 'WARN').length;
+  const passCount = checks.filter((check) => check.status === 'PASS').length;
+  const ok = failCount === 0;
+
+  if (jsonMode) {
+    process.stdout.write(JSON.stringify({
+      ok,
+      pass_count: passCount,
+      warn_count: warnCount,
+      fail_count: failCount,
+      checks,
+    }, null, 2));
+    process.stdout.write('\n');
+  } else {
+    console.log(`Summary: ${passCount} PASS, ${warnCount} WARN, ${failCount} FAIL`);
+  }
+
+  process.exitCode = ok ? 0 : 1;
+}
+
+main().catch((err) => {
+  console.error(`FAIL script: unexpected error: ${err.stack || err.message}`);
+  process.exit(1);
+});

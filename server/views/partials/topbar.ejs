@@ -1,0 +1,14 @@
+<header class="topbar">
+  <% const topbarEn = typeof lang !== 'undefined' && lang === 'en'; %>
+  <div class="crumbs">
+    <a class="crumb" href="/">Workship</a>
+    <span class="crumb-sep">›</span>
+    <span class="crumb current"><%= typeof title !== 'undefined' ? title : (topbarEn ? 'Dashboard' : '控制台') %></span>
+  </div>
+  <div class="topbar-actions">
+    <button class="icon-btn theme-toggle" id="theme-toggle" type="button" title="<%= topbarEn ? 'Toggle theme' : '切換明暗主題' %>">
+      <span class="theme-icon theme-icon-sun"><%- icon('sun') %></span>
+      <span class="theme-icon theme-icon-moon"><%- icon('moon') %></span>
+    </button>
+  </div>
+</header>

@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+const { setSetting, getSetting } = require('../server/settings');
+const { db } = require('../server/db');
+const runtime = require('../server/worker_runtimes');
+
+const ROOT = path.resolve(__dirname, '..');
+const IMAGE = 'workship-worker:manual';
+const CONTAINER_PREFIX = 'workship-task-';
+const DOCKER_RUNTIME_PREFIX = 'docker:';
+const WORKSHIP_URL = process.env.WORKSHIP_URL || 'http://127.0.0.1:3000';
+const ADMIN_TOKEN = process.env.WORKSHIP_ADMIN_TOKEN;
+const UI_USERNAME = process.env.WORKSHIP_BOOTSTRAP_UI_USER || '';
+const UI_PASSWORD = process.env.WORKSHIP_BOOTSTRAP_UI_PASSWORD || '';
+const UI_TOTP_CODE = process.env.WORKSHIP_UI_TOTP_CODE || '';
+
+if (!ADMIN_TOKEN) {
+  throw new Error('missing WORKSHIP_ADMIN_TOKEN');
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function docker(args, opts = {}) {
+  return execFileSync('docker', args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: opts.maxBuffer || 32 * 1024 * 1024,
+  }).trim();
+}
+
+function dockerExists(args) {
+  try {
+    return docker(args);
+  } catch {
+    return null;
+  }
+}
+
+function mergeCookieHeader(existing, setCookies = []) {
+  const jar = new Map();
+  for (const cookie of String(existing || '').split(';')) {
+    const trimmed = cookie.trim();
+    if (!trimmed) continue;
+    const idx = trimmed.indexOf('=');
+    if (idx < 0) continue;
+    jar.set(trimmed.slice(0, idx), trimmed.slice(idx + 1));
+  }
+  for (const setCookie of setCookies) {
+    const [pair] = String(setCookie || '').split(';');
+    const idx = pair.indexOf('=');
+    if (idx < 0) continue;
+    jar.set(pair.slice(0, idx), pair.slice(idx + 1));
+  }
+  return [...jar.entries()].map(([name, value]) => `${name}=${value}`).join('; ');
+}
+
+function setCookiesFromResponse(res) {
+  if (typeof res.headers.getSetCookie === 'function') {
+    return res.headers.getSetCookie();
+  }
+  const single = res.headers.get('set-cookie');
+  return single ? [single] : [];
+}
+
+function jsonBody(body) {
+  if (body == null) return undefined;
+  if (typeof body === 'string' || body instanceof URLSearchParams || Buffer.isBuffer(body)) {
+    return body;
+  }
+  return JSON.stringify(body);
+}
+
+async function request(method, pathName, body, headers = {}) {
+  const res = await fetch(`${WORKSHIP_URL.replace(/\/+$/, '')}${pathName}`, {
+    method,
+    headers: {
+      ...headers,
+    },
+    body,
+    redirect: 'manual',
+  });
+  const text = await res.text();
+  return {
+    status: res.status,
+    headers: Object.fromEntries(res.headers.entries()),
+    setCookies: setCookiesFromResponse(res),
+    text,
+  };
+}
+
+async function requestJson(method, pathName, body, headers = {}) {
+  const res = await request(method, pathName, jsonBody(body), {
+    authorization: `Bearer ${ADMIN_TOKEN}`,
+    'content-type': 'application/json',
+    ...headers,
+  });
+  let parsed = null;
+  if (res.text) {
+    try {
+      parsed = JSON.parse(res.text);
+    } catch {
+      parsed = res.text;
+    }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    const message = typeof parsed === 'string' ? parsed : JSON.stringify(parsed);
+    throw new Error(`${method} ${pathName} failed (${res.status}): ${message}`);
+  }
+  return parsed;
+}
+
+function form(values) {
+  return new URLSearchParams(values);
+}
+
+function csrfFromHtml(html) {
+  const match = String(html || '').match(/name="_csrf" value="([^"]+)"/);
+  if (!match) {
+    throw new Error('missing csrf token in html response');
+  }
+  return match[1];
+}
+
+function dockerContainerId(runtimeRef) {
+  const value = String(runtimeRef || '');
+  return value.startsWith(DOCKER_RUNTIME_PREFIX)
+    ? value.slice(DOCKER_RUNTIME_PREFIX.length)
+    : value;
+}
+
+function buildDockerImage() {
+  docker(['build', '--no-cache', '--pull', '-f', 'docker/worker.Dockerfile', '-t', IMAGE, '.'], {
+    maxBuffer: 16 * 1024 * 1024,
+  });
+}
+
+async function waitForTaskStatus(taskId, expected, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const status = await requestJson('GET', `/api/admin/tasks/${taskId}/status`);
+    if (status.status === expected) return status;
+    await sleep(2000);
+  }
+  throw new Error(`timed out waiting for task ${taskId} to reach ${expected}`);
+}
+
+async function waitForTaskDoneAndCleanup(taskId, containerId, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const status = await requestJson('GET', `/api/admin/tasks/${taskId}/status`);
+    if (status.status === 'done' && status.vm_id === null && !dockerExists(['inspect', containerId])) {
+      return status;
+    }
+    await sleep(2000);
+  }
+  throw new Error(`timed out waiting for task ${taskId} to reach done and container cleanup`);
+}
+
+function captureTmux(containerId) {
+  return docker(['exec', '-u', 'worker', containerId, 'tmux', 'capture-pane', '-pt', 'task', '-S', '-200']);
+}
+
+function clearTaskVm(taskId, completedAt) {
+  db.prepare(
+    'UPDATE tasks SET vm_id = NULL, completed_at = COALESCE(completed_at, ?) WHERE id = ?'
+  ).run(completedAt, taskId);
+}
+
+async function loginForUi(nextPath) {
+  const loginPage = await request('GET', `/login?next=${encodeURIComponent(nextPath)}`, undefined, {});
+  if (loginPage.status !== 200) {
+    throw new Error(`GET /login failed (${loginPage.status})`);
+  }
+
+  const setupMode = /Setup Workship Admin/i.test(loginPage.text);
+  const username = UI_USERNAME || (setupMode ? 'admin' : '');
+  const password = UI_PASSWORD || (setupMode ? 'very-long-test-password' : '');
+  if (!username || !password) {
+    throw new Error(
+      'missing UI login credentials; set WORKSHIP_BOOTSTRAP_UI_USER/PASSWORD or start from first-admin setup'
+    );
+  }
+
+  let cookie = mergeCookieHeader('', loginPage.setCookies);
+  const loginRes = await request(
+    'POST',
+    '/login',
+    form({ _csrf: csrfFromHtml(loginPage.text), username, password, next: nextPath }),
+    {
+      cookie,
+      'content-type': 'application/x-www-form-urlencoded',
+    }
+  );
+  cookie = mergeCookieHeader(cookie, loginRes.setCookies);
+
+  if (loginRes.status === 302 && String(loginRes.headers.location || '').startsWith('/login/2fa')) {
+    if (!UI_TOTP_CODE) {
+      throw new Error('login requires TOTP; set WORKSHIP_UI_TOTP_CODE to continue');
+    }
+    const challengePage = await request('GET', loginRes.headers.location, undefined, { cookie });
+    if (challengePage.status !== 200) {
+      throw new Error(`GET ${loginRes.headers.location} failed (${challengePage.status})`);
+    }
+    cookie = mergeCookieHeader(cookie, challengePage.setCookies);
+    const challengeRes = await request(
+      'POST',
+      '/login/2fa',
+      form({
+        _csrf: csrfFromHtml(challengePage.text),
+        token: UI_TOTP_CODE,
+        next: nextPath,
+      }),
+      {
+        cookie,
+        'content-type': 'application/x-www-form-urlencoded',
+      }
+    );
+    cookie = mergeCookieHeader(cookie, challengeRes.setCookies);
+    if (challengeRes.status !== 302) {
+      throw new Error(`POST /login/2fa failed (${challengeRes.status})`);
+    }
+    return cookie;
+  }
+
+  if (loginRes.status !== 302) {
+    throw new Error(`POST /login failed (${loginRes.status})`);
+  }
+  return cookie;
+}
+
+async function finishManualTask(taskId, cookie) {
+  const taskPage = await request('GET', `/tasks/${taskId}`, undefined, { cookie });
+  if (taskPage.status !== 200) {
+    throw new Error(`GET /tasks/${taskId} failed (${taskPage.status})`);
+  }
+  const finishRes = await request(
+    'POST',
+    `/tasks/${taskId}/finish-manual`,
+    form({ _csrf: csrfFromHtml(taskPage.text) }),
+    {
+      cookie,
+      'content-type': 'application/x-www-form-urlencoded',
+    }
+  );
+  if (finishRes.status !== 302) {
+    throw new Error(`POST /tasks/${taskId}/finish-manual failed (${finishRes.status})`);
+  }
+}
+
+async function main() {
+  const previousRuntime = getSetting('worker_runtime', 'pve');
+  const previousBaseUrl = getSetting('workship_base_url', 'http://127.0.0.1:3000');
+  let taskId = null;
+  let vmId = null;
+  let finished = false;
+
+  try {
+    buildDockerImage();
+    setSetting('worker_runtime', 'docker');
+    setSetting('workship_base_url', 'http://host.docker.internal:3000');
+    const runtimes = await requestJson('GET', '/api/admin/worker-runtimes');
+    if (runtimes.selected !== 'docker') {
+      throw new Error(`worker_runtime not switched to docker: ${runtimes.selected}`);
+    }
+
+    const created = await requestJson('POST', '/api/admin/tasks', {
+      title: `smoke docker manual ${new Date().toISOString()}`,
+      mode: 'manual',
+    });
+    taskId = created.task_id;
+
+    const manualReady = await waitForTaskStatus(taskId, 'manual-ready');
+    vmId = manualReady.vm_id;
+    const expectedName = `${CONTAINER_PREFIX}${taskId.slice(0, 8)}`;
+    const containerId = dockerContainerId(vmId);
+    if (containerId !== expectedName) {
+      throw new Error(`vm_id mismatch: expected ${expectedName} or docker:${expectedName}, got ${vmId}`);
+    }
+
+    const pane = captureTmux(containerId);
+    if (!pane.includes('Workship manual VM ready.')) {
+      throw new Error('tmux output did not contain manual-ready banner');
+    }
+
+    const cookie = await loginForUi(`/tasks/${taskId}`);
+    await finishManualTask(taskId, cookie);
+
+    await waitForTaskDoneAndCleanup(taskId, containerId);
+
+    finished = true;
+    console.log(`smoke runtime manual ok: task=${taskId} container=${containerId}`);
+  } finally {
+    try { setSetting('worker_runtime', previousRuntime); } catch {}
+    try { setSetting('workship_base_url', previousBaseUrl); } catch {}
+    if (taskId && vmId && !finished) {
+      try { await runtime.destroy(vmId); } catch {}
+      try { clearTaskVm(taskId, Math.floor(Date.now() / 1000)); } catch {}
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error(err.stack || err.message || String(err));
+  process.exit(1);
+});

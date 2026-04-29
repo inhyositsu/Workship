@@ -1,0 +1,84 @@
+<%- include('../partials/header') %>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Main Agent · <%= session.title || session.id %></h1>
+    <p class="page-subtitle">Browser operator console for the current Main Agent session.</p>
+  </div>
+  <div class="row gap-tight wrap">
+    <a class="btn btn-ghost" href="/main-agent">回 Main Agent</a>
+    <a class="btn" href="/main-agent/new">Start another session</a>
+  </div>
+</div>
+
+<section class="task-meta">
+  <dl>
+    <dt>Session ID</dt>
+    <dd><code><%= session.id %></code></dd>
+    <dt>Backend</dt>
+    <dd><%= session.backend %></dd>
+    <dt>狀態</dt>
+    <dd><%- include('../partials/ui/status', { status: session.status }) %></dd>
+    <dt>CT ID</dt>
+    <dd><%= session.vm_id ?? '—' %></dd>
+    <dt>建立時間</dt>
+    <dd><%= formatTime(session.created_at) %></dd>
+    <dt>更新時間</dt>
+    <dd><%= formatTime(session.updated_at) %></dd>
+    <dt>結束時間</dt>
+    <dd><%= session.ended_at ? formatTime(session.ended_at) : '—' %></dd>
+    <dt>錯誤</dt>
+    <dd><%= session.error || '—' %></dd>
+  </dl>
+</section>
+
+<section class="task-actions">
+  <h3>操作</h3>
+  <form data-csrf="_csrf" method="POST" action="/main-agent/<%= session.id %>/stop" class="form-inline">
+    <%- include('../partials/csrf') %>
+    <button type="submit">停止</button>
+  </form>
+  <% if (['stopped', 'failed'].includes(session.status)) { %>
+    <form data-csrf="_csrf" method="POST" action="/main-agent/<%= session.id %>/discard" class="form-inline ml-2"
+          onsubmit="return confirm('確定刪除這個 Main Agent session 嗎？')">
+      <%- include('../partials/csrf') %>
+      <%- include('../partials/ui/button', { intent: 'danger', label: '刪除', type: 'submit' }) %>
+    </form>
+  <% } %>
+  <span class="ml-2"><a class="button" href="/main-agent">回列表</a></span>
+</section>
+
+<section class="task-terminal mt-2">
+  <h3>即時終端</h3>
+  <% if (session.status === 'running' && ptyTicket) { %>
+    <p class="muted">連線到執行中的 Main Agent tmux。PTY 仍沿用 live-agent ticket flow。</p>
+    <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+    <div class="terminal-toolbar" aria-label="Terminal width">
+      <button type="button" class="btn btn-sm" data-terminal-width="fit">Fit</button>
+      <button type="button" class="btn btn-sm" data-terminal-width="80">80</button>
+      <button type="button" class="btn btn-sm" data-terminal-width="120">120</button>
+      <button type="button" class="btn btn-sm" data-terminal-width="160">160</button>
+      <button type="button" class="btn btn-sm" data-terminal-width="200">200</button>
+      <button type="button" class="btn btn-sm" data-terminal-width="240">240</button>
+    </div>
+    <div class="terminal-scroll">
+      <div id="terminal" class="terminal-pane"></div>
+    </div>
+    <script src="/static/vendor/xterm/xterm.js"></script>
+    <script src="/static/vendor/xterm/xterm-addon-fit.js"></script>
+    <script src="/static/terminal.js"></script>
+    <script>
+      bootTerminal(
+        <%- JSON.stringify(session.id) %>,
+        <%- JSON.stringify(ptyTicket) %>,
+        '/live-agents/<%= session.id %>/pty'
+      );
+    </script>
+  <% } else if (session.status === 'running') { %>
+    <p class="muted">Selected runtime does not support PTY attachment for this session.</p>
+  <% } else { %>
+    <p class="muted">只有 running 狀態可連線 Main Agent terminal。可在 running 後重新整理。</p>
+  <% } %>
+</section>
+
+<%- include('../partials/footer') %>

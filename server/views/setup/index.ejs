@@ -1,0 +1,287 @@
+<%- include('../partials/header') %>
+
+<% const completed = Boolean(setupState.completed_at); %>
+<% const runtime = setupState.runtime || {}; %>
+<% const mainAgentReadiness = setupState.main_agent_readiness || {}; %>
+<% const isEn = lang === 'en'; %>
+<%
+  const tx = (zh, en) => isEn ? en : zh;
+  const langSwitchHref = `/setup?lang=${isEn ? 'zh-TW' : 'en'}${debug ? '&debug=1' : ''}`;
+  const statusText = (status) => ({
+    ok: tx('正常', 'OK'),
+    warn: tx('提醒', 'Warning'),
+    fail: tx('需處理', 'Needs action'),
+    block: tx('阻擋', 'Blocking'),
+    completed: tx('已完成', 'Completed'),
+    incomplete: tx('未完成', 'Incomplete'),
+    ready: tx('可啟用', 'Ready'),
+    blocked: tx('尚不可用', 'Blocked'),
+  }[status] || status);
+  const labels = {
+    'setting-worker-runtime': tx('Worker 執行環境', 'Worker runtime'),
+    'setting-workship-base-url': tx('控制平面網址', 'Workship control URL'),
+    'setting-worker-git-base-url': tx('Git data plane 網址', 'Worker git URL'),
+    'setting-docker-worker-image': tx('Docker worker 映像', 'Docker worker image'),
+    'setting-docker-network': tx('Docker 網路', 'Docker network'),
+    'setting-docker-socket-ack': tx('Docker socket 信任確認', 'Docker socket trust'),
+    'setting-setup-completed': tx('Setup 完成狀態', 'Setup completion'),
+    'runtime-dispatch-capability': tx('任務派工能力', 'Task dispatch'),
+    'runtime-enrollment-capability': tx('瀏覽器憑證匯入', 'Credential enrollment'),
+    'runtime-pty-capability': tx('終端機連線', 'PTY terminal'),
+    'runtime-selected': tx('Runtime 註冊狀態', 'Runtime registration'),
+    'admin-user': tx('第一位管理員已建立', 'First UI admin exists'),
+    'docker-socket-trust': tx('Docker socket 信任確認', 'Docker socket trust'),
+    'docker-worker-git-url': tx('Git data plane 網址', 'Worker git URL'),
+    'docker-worker-image': tx('Docker worker 映像', 'Docker worker image'),
+    'docker-network': tx('Docker 網路', 'Docker network'),
+    'docker-enrollment-capability': tx('登入憑證匯入支援', 'Credential enrollment support'),
+    'credential-claude-empty': tx('Claude 登入憑證', 'Claude credential'),
+    'credential-codex-empty': tx('Codex 登入憑證', 'Codex credential'),
+  };
+  const itemReason = (item) => ({
+    'admin-user': tx('請先建立第一位管理員帳號。', 'Create the first admin account.'),
+    'docker-socket-trust': tx('請確認 Docker socket 信任邊界。Workship 需要用它啟動 worker / enrollment container。', 'Confirm the Docker socket trust boundary. Workship uses it to start worker and enrollment containers.'),
+    'docker-worker-git-url': tx('Docker worker 需要 Git data plane URL。', 'Docker workers need a Git data-plane URL.'),
+    'docker-worker-image': tx('Docker worker 需要 container image tag。', 'Docker workers need a container image tag.'),
+    'docker-network': tx('Docker worker 需要 Compose network 名稱。', 'Docker workers need the Compose network name.'),
+    'docker-enrollment-capability': tx('目前 runtime 不支援瀏覽器憑證匯入。', 'The selected runtime does not support browser credential enrollment.'),
+    'credential-claude-empty': tx('還沒有可用的 Claude credential slot。需要 Claude backend 時再設定即可。', 'No Claude credential slot is ready. Configure it when you need the Claude backend.'),
+    'credential-codex-empty': tx('還沒有可用的 Codex credential slot。若要使用 Codex worker，請先登入 Codex。', 'No Codex credential slot is ready. Sign in to Codex before using Codex workers.'),
+  }[item.id] || item.reason);
+  const checkTitle = (check) => labels[check.id] || check.label;
+  const checkDetail = (check) => ({
+    'setting-worker-runtime': runtime.registered
+      ? tx(`目前使用 ${runtime.label || runtime.id || 'unknown'}。`, `Using ${runtime.label || runtime.id || 'unknown'}.`)
+      : check.detail,
+    'setting-workship-base-url': check.value
+      ? tx('已設定控制平面網址。', 'Control-plane URL is configured.')
+      : tx('請設定 worker 可連到的 Workship 控制平面網址。', 'Set a host-accessible Workship control-plane URL for workers.'),
+    'setting-worker-git-base-url': check.value
+      ? tx('已設定 Git data plane 網址。', 'Git data-plane URL is configured.')
+      : tx('Docker runtime 需要 worker_git_base_url。', 'Docker runtime needs worker_git_base_url.'),
+    'setting-docker-worker-image': check.value
+      ? tx('已設定 Docker worker 映像。', 'Docker worker image is configured.')
+      : tx('請設定 Docker worker image tag。', 'Set the Docker worker image tag.'),
+    'setting-docker-network': check.value
+      ? tx('已設定 Docker network。', 'Docker network is configured.')
+      : tx('請設定 Compose network 名稱。', 'Set the Compose network name.'),
+    'setting-docker-socket-ack': setupState.docker_socket_ack_at
+      ? tx('已確認 Docker socket 信任邊界。', 'Docker socket trust is confirmed.')
+      : tx('請先確認 Docker socket 信任邊界。', 'Confirm the Docker socket trust boundary.'),
+    'setting-setup-completed': setupState.completed_at
+      ? tx('Setup 已完成。', 'Setup is complete.')
+      : tx('Setup 尚未完成。', 'Setup is not complete yet.'),
+    'runtime-dispatch-capability': check.status === 'ok'
+      ? tx('可以派發 worker task。', 'Task dispatch is available.')
+      : tx('目前 runtime 無法派發 worker task。', 'Selected runtime cannot dispatch tasks.'),
+    'runtime-enrollment-capability': check.status === 'ok'
+      ? tx('可以在瀏覽器中匯入 Codex/Claude 憑證。', 'Browser enrollment can import credentials.')
+      : tx('目前 runtime 不支援瀏覽器憑證匯入。', 'Selected runtime does not expose credential enrollment.'),
+    'runtime-pty-capability': check.status === 'ok'
+      ? tx('可在需要時開啟互動終端。', 'PTY access is available when needed.')
+      : tx('目前 runtime 沒有 PTY terminal 支援。', 'No PTY support on the selected runtime.'),
+    'runtime-selected': runtime.registered
+      ? tx('Runtime 已註冊。', 'Runtime is registered.')
+      : tx(`Runtime 設定有問題: ${runtime.error || check.detail}`, `Runtime error: ${runtime.error || check.detail}`),
+  }[check.id] || check.detail);
+  const credentialTitle = (check) => ({
+    claude: tx('Claude 登入憑證', 'Claude credential'),
+    codex: tx('Codex 登入憑證', 'Codex credential'),
+  }[check.provider] || check.label);
+  const visibleSettingsChecks = debug
+    ? setupState.settings_checks
+    : setupState.settings_checks.filter((check) => check.status !== 'ok' && check.id !== 'setting-setup-completed');
+  const visibleHealthChecks = debug
+    ? setupState.health_checks
+    : setupState.health_checks.filter((check) => check.status !== 'ok');
+  const missingCredentialChecks = setupState.credential_checks.filter((check) => !check.available);
+  const firstBlocking = setupState.blocking[0] || null;
+  const codexCheck = setupState.credential_checks.find((check) => check.provider === 'codex');
+  const claudeCheck = setupState.credential_checks.find((check) => check.provider === 'claude');
+  const needsCredentials = !mainAgentReadiness.has_available_credentials;
+  const setupReturn = encodeURIComponent('/setup');
+  const setupCodexHref = `/codex-credentials?return_to=${setupReturn}`;
+  const setupClaudeHref = `/credentials?return_to=${setupReturn}`;
+  const primaryAction = (() => {
+    if (firstBlocking?.id === 'docker-socket-trust') {
+      return {
+        href: `/setup/docker-socket?lang=${lang}${debug ? '&debug=1' : ''}`,
+        label: tx('確認 Docker socket 權限', 'Confirm Docker socket access'),
+      };
+    }
+    if (firstBlocking?.href) {
+      return { href: firstBlocking.href, label: tx('前往處理', 'Open') };
+    }
+    if (needsCredentials) {
+      return { href: setupCodexHref, label: tx('登入 Codex', 'Sign in to Codex') };
+    }
+    if (setupState.can_complete && !completed) {
+      return null;
+    }
+    if (completed) {
+      return { href: '/', label: tx('回總覽', 'Open dashboard') };
+    }
+    return null;
+  })();
+%>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title"><%= tx('首次設定', 'First-run setup') %></h1>
+    <p class="page-subtitle"><%= tx('只顯示需要你處理的項目。已套用的預設設定會收在 debug 檢視。', 'Only items that need attention are shown. Applied defaults are kept in the debug view.') %></p>
+  </div>
+  <div class="row gap-tight wrap">
+    <a class="btn btn-ghost" href="<%= langSwitchHref %>"><%= tx('English', '繁體中文') %></a>
+    <a class="btn btn-ghost" href="/"><%= tx('回總覽', 'Dashboard') %></a>
+    <a class="btn btn-ghost" href="/setup?debug=1"><%= tx('技術檢查', 'Technical checks') %></a>
+  </div>
+</div>
+
+<% if (error) { %>
+  <section class="card card-error"><div class="card-body"><strong><%= tx('無法完成 setup', 'Setup could not be completed') %></strong><div class="mt-tight"><%= error %></div></div></section>
+<% } %>
+
+<section class="card setup-focus-card" data-setup-state="<%= completed ? 'completed' : 'incomplete' %>">
+  <div class="card-head">
+    <h3 class="card-title"><%= tx('下一步', 'Next step') %></h3>
+    <span class="label-tag"><%= completed ? statusText('completed') : (setupState.blocking.length ? statusText('block') : statusText('ready')) %></span>
+  </div>
+  <div class="card-body">
+    <% if (firstBlocking) { %>
+      <h2 class="setup-next-title"><%= labels[firstBlocking.id] || firstBlocking.label %></h2>
+      <p class="muted"><%= itemReason(firstBlocking) %></p>
+      <% if (primaryAction) { %><a class="btn btn-primary" href="<%= primaryAction.href %>"><%= primaryAction.label %></a><% } %>
+    <% } else if (needsCredentials) { %>
+      <h2 class="setup-next-title"><%= tx('登入 Codex 或 Claude', 'Sign in to Codex or Claude') %></h2>
+      <p class="muted"><%= tx('系統設定已就緒。接著登入至少一組 agent credential，之後才能派 worker 或 planner task。', 'System settings are ready. Sign in to at least one agent credential before dispatching workers or planner tasks.') %></p>
+      <div class="row gap-tight wrap">
+        <a class="btn btn-primary" href="<%= setupCodexHref %>"><%= tx('登入 Codex', 'Sign in to Codex') %></a>
+        <a class="btn btn-ghost" href="<%= setupClaudeHref %>"><%= tx('設定 Claude', 'Set up Claude') %></a>
+      </div>
+    <% } else if (setupState.can_complete && !completed) { %>
+      <h2 class="setup-next-title"><%= tx('可以完成設定', 'Ready to complete setup') %></h2>
+      <p class="muted"><%= tx('必要設定與登入憑證都已準備好。', 'Required settings and credentials are ready.') %></p>
+      <form data-csrf="_csrf" method="POST" action="/setup/complete">
+        <%- include('../partials/csrf') %>
+        <% if (debug) { %><input type="hidden" name="debug" value="1"><% } %>
+        <button type="submit" class="btn btn-primary"><%= tx('完成 setup', 'Complete setup') %></button>
+      </form>
+    <% } else if (completed) { %>
+      <h2 class="setup-next-title"><%= tx('Setup 已完成', 'Setup complete') %></h2>
+      <p class="muted"><%= tx('可以開始建立 planner task、派 worker，並透過 review gate 與 pipeline 管理交付。', 'You can create planner tasks, dispatch workers, and manage delivery through review gates and pipelines.') %></p>
+      <div class="row gap-tight wrap">
+        <a class="btn btn-primary" href="/tasks/plan/new"><%= tx('派 Planner 任務', 'Create planner task') %></a>
+        <a class="btn btn-ghost" href="/projects"><%= tx('查看 Pipeline', 'Open pipelines') %></a>
+      </div>
+    <% } else { %>
+      <h2 class="setup-next-title"><%= tx('需要檢查設定', 'Review setup') %></h2>
+      <p class="muted"><%= mainAgentReadiness.reason || tx('請檢查下方項目。', 'Review the items below.') %></p>
+    <% } %>
+  </div>
+</section>
+
+<section class="setup-quick-grid mt-2">
+  <article class="card">
+    <div class="card-body">
+      <span class="muted"><%= tx('執行環境', 'Runtime') %></span>
+      <div class="setup-quick-value"><%= runtime.label || runtime.id || 'unknown' %></div>
+    </div>
+  </article>
+  <article class="card">
+    <div class="card-body">
+      <span class="muted"><%= tx('阻擋項目', 'Blocking') %></span>
+      <div class="setup-quick-value"><%= setupState.blocking.length %></div>
+    </div>
+  </article>
+  <article class="card">
+    <div class="card-body">
+      <span class="muted"><%= tx('可用登入憑證', 'Ready credentials') %></span>
+      <div class="setup-quick-value"><%= mainAgentReadiness.available_credentials || 0 %></div>
+    </div>
+  </article>
+</section>
+
+<% if (setupState.blocking.length > 0) { %>
+  <section class="card mt-2">
+    <div class="card-head"><h3 class="card-title"><%= tx('需要處理', 'Needs attention') %></h3></div>
+    <div class="card-body">
+      <ul class="check-list">
+        <% setupState.blocking.forEach((item) => { %>
+          <li class="check-item check-fail blocking-item">
+            <div class="check-title"><strong><%= labels[item.id] || item.label %></strong><span class="label-tag"><%= statusText('block') %></span></div>
+            <div class="muted"><%= itemReason(item) %></div>
+            <% if (item.id === 'docker-socket-trust') { %>
+              <a class="btn btn-primary blocking-action" href="/setup/docker-socket?lang=<%= lang %><%= debug ? '&debug=1' : '' %>"><%= tx('查看權限並確認', 'Review and confirm') %></a>
+            <% } else if (item.href) { %>
+              <a class="btn btn-ghost blocking-action" href="<%= item.href %>"><%= tx('前往處理', 'Open') %></a>
+            <% } %>
+          </li>
+        <% }) %>
+      </ul>
+    </div>
+  </section>
+<% } %>
+
+<section class="card mt-2">
+  <div class="card-head"><h3 class="card-title"><%= tx('登入憑證', 'Credentials') %></h3></div>
+  <div class="card-body">
+    <p class="muted"><%= tx('Credential enrollment 會透過瀏覽器登入並匯入 agent auth file。', 'Credential enrollment signs in through the browser and imports the agent auth file.') %> <a href="/credential-enrollments"><%= tx('查看所有登入 session', 'View all enrollment sessions') %></a></p>
+    <div class="credential-row">
+      <div>
+        <strong><%= tx('Codex', 'Codex') %></strong>
+        <div class="muted"><%= tx('可用', 'Ready') %> <%= codexCheck?.counts.available || 0 %> · <%= tx('空 slot', 'Empty') %> <%= codexCheck?.counts.empty || 0 %></div>
+      </div>
+      <a class="btn <%= codexCheck?.available ? 'btn-ghost' : 'btn-primary' %>" href="<%= setupCodexHref %>"><%= codexCheck?.available ? tx('管理', 'Manage') : tx('登入', 'Sign in') %></a>
+    </div>
+    <div class="credential-row">
+      <div>
+        <strong><%= tx('Claude', 'Claude') %></strong>
+        <div class="muted"><%= tx('可用', 'Ready') %> <%= claudeCheck?.counts.available || 0 %> · <%= tx('空 slot', 'Empty') %> <%= claudeCheck?.counts.empty || 0 %></div>
+      </div>
+      <a class="btn btn-ghost" href="<%= setupClaudeHref %>"><%= claudeCheck?.available ? tx('管理', 'Manage') : tx('設定', 'Set up') %></a>
+    </div>
+    <% if (missingCredentialChecks.length > 0) { %>
+      <p class="muted mt-2"><%= tx('至少準備一組 credential 後，worker 與 planner 才能使用對應 backend。', 'Prepare at least one credential before using the matching backend for workers and planners.') %></p>
+    <% } %>
+  </div>
+</section>
+
+<% if (visibleSettingsChecks.length || visibleHealthChecks.length || debug) { %>
+  <section class="card mt-2">
+    <div class="card-head">
+      <h3 class="card-title"><%= tx('技術檢查', 'Technical checks') %></h3>
+      <% if (!debug) { %><a class="btn btn-ghost" href="/setup?debug=1"><%= tx('顯示全部', 'Show all') %></a><% } %>
+    </div>
+    <div class="card-body">
+      <% if (!visibleSettingsChecks.length && !visibleHealthChecks.length) { %>
+        <p class="muted"><%= tx('所有預設設定與 runtime 檢查都正常。', 'All default settings and runtime checks are OK.') %></p>
+      <% } else { %>
+        <ul class="check-list">
+          <% visibleSettingsChecks.concat(visibleHealthChecks).forEach((check) => { %>
+            <li class="check-item check-<%= check.status %>">
+              <div class="check-title"><strong><%= checkTitle(check) %></strong><span class="label-tag"><%= statusText(check.status) %></span></div>
+              <div class="muted"><%= checkDetail(check) %></div>
+              <% if (check.href && check.status !== 'ok') { %><a href="<%= check.href %>"><%= tx('前往處理', 'Open') %></a><% } %>
+            </li>
+          <% }) %>
+        </ul>
+      <% } %>
+    </div>
+  </section>
+<% } %>
+
+<style>
+  .setup-focus-card .card-body { display: grid; gap: 12px; }
+  .setup-next-title { margin: 0; font-size: var(--fs-2xl); }
+  .setup-quick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .setup-quick-value { font-size: var(--fs-2xl); font-weight: var(--fw-semibold); margin-top: 4px; }
+  .check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .check-item { padding: 12px 14px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--bg-inset); }
+  .check-title { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 6px; }
+  .blocking-item { border-color: var(--st-fail); background: var(--st-fail-bg); }
+  .blocking-action { margin-top: 12px; }
+  .credential-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .credential-row:last-child { border-bottom: 0; }
+</style>
+
+<%- include('../partials/footer') %>

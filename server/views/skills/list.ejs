@@ -1,0 +1,30 @@
+<%- include('../partials/header') %>
+
+<h1>技能</h1>
+<p class="muted">Worker bootstrap 會把每個技能寫到 <code>~/.claude/skills/&lt;name&gt;/SKILL.md</code>,claude 啟動時自動載入。</p>
+<p><a class="button" href="/skills/new">+ 新增技能</a></p>
+
+<% if (rows.length === 0) { %>
+  <p class="muted">尚無技能,<a href="/skills/new">建立第一個</a>。</p>
+<% } else { %>
+  <table>
+    <thead><tr><th>名稱</th><th>最後修改</th><th></th></tr></thead>
+    <tbody>
+      <% rows.forEach(r => { %>
+        <tr>
+          <td><code><%= r.name %></code></td>
+          <td><%= formatTime(r.updated_at) %></td>
+          <td>
+            <a class="button" href="/skills/<%= r.id %>/edit">編輯</a>
+            <form data-csrf="_csrf" method="POST" action="/skills/<%= r.id %>/delete" class="form-inline" onsubmit="return confirm('刪除技能 <%= r.name %>?')">
+              <%- include('../partials/csrf') %>
+              <%- include('../partials/ui/button', { intent: 'danger', label: '刪除', type: 'submit' }) %>
+            </form>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

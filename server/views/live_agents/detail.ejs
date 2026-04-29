@@ -1,0 +1,65 @@
+<%- include('../partials/header') %>
+
+<h1>Live Agent · <%= s.title || s.id %></h1>
+
+<section class="task-meta">
+  <dl>
+    <dt>Session ID</dt>
+    <dd><code><%= s.id %></code></dd>
+    <dt>Backend</dt>
+    <dd><%= s.backend %></dd>
+    <dt>狀態</dt>
+    <dd><%- include('../partials/ui/status', { status: s.status }) %></dd>
+    <dt>CT ID</dt>
+    <dd><%= s.vm_id ?? '—' %></dd>
+    <dt>建立時間</dt>
+    <dd><%= formatTime(s.created_at) %></dd>
+    <dt>更新時間</dt>
+    <dd><%= formatTime(s.updated_at) %></dd>
+    <dt>結束時間</dt>
+    <dd><%= s.ended_at ? formatTime(s.ended_at) : '—' %></dd>
+    <dt>Slot ID</dt>
+    <dd><%= s.slot_id ?? '—' %></dd>
+    <dt>錯誤</dt>
+    <dd><%= s.error || '—' %></dd>
+  </dl>
+</section>
+
+<section class="task-actions">
+  <h3>操作</h3>
+  <form data-csrf="_csrf" method="POST" action="/live-agents/<%= s.id %>/stop" class="form-inline">
+    <%- include('../partials/csrf') %>
+    <button type="submit">停止</button>
+  </form>
+  <% if (['stopped', 'failed'].includes(s.status)) { %>
+    <form data-csrf="_csrf" method="POST" action="/live-agents/<%= s.id %>/discard" class="form-inline ml-2"
+          onsubmit="return confirm('確定刪除這個 session 嗎？')">
+      <%- include('../partials/csrf') %>
+      <%- include('../partials/ui/button', { intent: 'danger', label: '刪除', type: 'submit' }) %>
+    </form>
+  <% } %>
+  <span class="ml-2"><a class="button" href="/live-agents">回列表</a></span>
+</section>
+
+<section class="task-terminal mt-2">
+  <h3>即時終端</h3>
+  <% if (s.status === 'running' && ptyTicket) { %>
+    <p class="muted">連線到執行中的 live-agent tmux。</p>
+    <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+    <div id="terminal" class="terminal-pane"></div>
+    <script src="/static/vendor/xterm/xterm.js"></script>
+    <script src="/static/vendor/xterm/xterm-addon-fit.js"></script>
+    <script src="/static/terminal.js"></script>
+    <script>
+      bootTerminal(
+        <%- JSON.stringify(s.id) %>,
+        <%- JSON.stringify(ptyTicket) %>,
+        '/live-agents/<%= s.id %>/pty'
+      );
+    </script>
+  <% } else { %>
+    <p class="muted">只有 running 狀態可連線 live terminal。可在 running 後重新整理。</p>
+  <% } %>
+</section>
+
+<%- include('../partials/footer') %>

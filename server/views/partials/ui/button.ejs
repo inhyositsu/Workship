@@ -1,0 +1,13 @@
+<%
+const _label = String(typeof label !== 'undefined' ? label : '');
+const _intent = typeof intent !== 'undefined' ? intent : (typeof variant !== 'undefined' ? variant : 'default');
+const _size = typeof size !== 'undefined' ? size : 'md';
+const _type = typeof type !== 'undefined' ? type : 'button';
+const _href = typeof href !== 'undefined' ? href : null;
+const _icon = typeof iconName !== 'undefined' ? iconName : (typeof icon !== 'undefined' ? icon : null);
+const _title = typeof title !== 'undefined' ? title : null;
+const _name = typeof name !== 'undefined' ? name : null;
+const _value = typeof value !== 'undefined' ? value : null;
+const _disabled = typeof disabled !== 'undefined' && disabled;
+const _class = ui.buttonClass(_intent, _size);
+%><% if (_href) { %><a class="<%= _class %>" href="<%= ui.esc(_href) %>"<% if (_title) { %> title="<%= ui.esc(_title) %>"<% } %>><% if (_icon) { %><%- ui.icon(_icon) %> <% } %><%= _label %></a><% } else { %><button class="<%= _class %>" type="<%= ui.esc(_type) %>"<% if (_name) { %> name="<%= ui.esc(_name) %>"<% } %><% if (_value != null) { %> value="<%= ui.esc(_value) %>"<% } %><% if (_disabled) { %> disabled<% } %><% if (_title) { %> title="<%= ui.esc(_title) %>"<% } %>><% if (_icon) { %><%- ui.icon(_icon) %> <% } %><%= _label %></button><% } %>

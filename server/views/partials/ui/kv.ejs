@@ -1,0 +1,8 @@
+<%
+const _items = Array.isArray(items) ? items : [];
+%><dl class="kv">
+<% _items.forEach(function (item) { %>
+  <dt><%= item.label %></dt>
+  <dd<% if (item.mono) { %> class="mono"<% } %>><%= item.value == null ? '' : item.value %></dd>
+<% }); %>
+</dl>

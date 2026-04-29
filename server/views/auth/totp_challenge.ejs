@@ -1,0 +1,16 @@
+<%- include('../partials/header') %>
+
+<section class="auth-panel">
+  <h1>兩步驟驗證</h1>
+  <% if (error) { %><p class="auth-error"><%= error %></p><% } %>
+  <form data-csrf="_csrf" method="POST" action="/login/2fa" class="auth-form">
+    <%- include('../partials/csrf') %>
+    <input type="hidden" name="next" value="<%= next %>">
+    <label>Authenticator or recovery code
+      <input name="token" inputmode="numeric" autocomplete="one-time-code" required autofocus>
+    </label>
+    <button type="submit">驗證</button>
+  </form>
+</section>
+
+<%- include('../partials/footer') %>

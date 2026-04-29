@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Prepare and diagnose the local Mac-host + Docker-worker development setup.
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IMAGE="workship-worker:manual"
+BUILD_IMAGE=1
+WRITE_SETTINGS=0
+WORKSHIP_BASE_URL="http://host.docker.internal:3000"
+WORKER_GIT_BASE_URL="http://host.docker.internal:9418"
+
+usage() {
+  cat <<EOF
+Usage:
+  scripts/dev-docker-worker-setup [options]
+  npm run setup:docker-worker -- [options]
+
+Options:
+  --no-build         Skip docker image build.
+  --write-settings   Write local DB settings for Docker worker dev.
+  --help            Show this help.
+
+This is for local development only:
+  Workship server: Mac host node process on :3000
+  Git data plane:  Mac host node process on :9418
+  Workers:         Docker Desktop containers
+
+The helper must be run from the repository root, or via the npm alias above.
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --no-build)
+      BUILD_IMAGE=0
+      shift
+      ;;
+    --write-settings)
+      WRITE_SETTINGS=1
+      shift
+      ;;
+    --help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "error: docker CLI not found" >&2
+  exit 1
+fi
+
+cd "$ROOT_DIR"
+
+if [ ! -f docker/worker.Dockerfile ] || [ ! -f server/settings.js ]; then
+  echo "error: repository root not found at $ROOT_DIR" >&2
+  exit 1
+fi
+
+if ! docker info >/dev/null 2>&1; then
+  echo "error: docker daemon is not reachable; start Docker Desktop and retry" >&2
+  exit 1
+fi
+
+if [ "$BUILD_IMAGE" -eq 1 ]; then
+  docker build -f docker/worker.Dockerfile -t "$IMAGE" .
+else
+  if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    echo "error: docker image $IMAGE not found; rerun without --no-build" >&2
+    exit 1
+  fi
+fi
+
+if [ "$WRITE_SETTINGS" -eq 1 ]; then
+  node - <<'NODE'
+const { setSetting } = require('./server/settings');
+setSetting('worker_runtime', 'docker');
+setSetting('workship_base_url', 'http://host.docker.internal:3000');
+setSetting('worker_git_base_url', 'http://host.docker.internal:9418');
+console.log('wrote local Docker worker settings');
+NODE
+fi
+
+cat <<EOF
+Local Docker worker setup looks ready.
+
+Run Workship server:
+  npm start
+
+Run git data plane:
+  node scripts/workship-git-http-service.js
+
+Required settings:
+  worker_runtime=docker
+  workship_base_url=$WORKSHIP_BASE_URL
+  worker_git_base_url=$WORKER_GIT_BASE_URL
+
+Open:
+  http://127.0.0.1:3000/settings
+
+Smoke:
+  WORKSHIP_URL=http://127.0.0.1:3000 WORKSHIP_ADMIN_TOKEN=<local-token> scripts/smoke-runtime-manual
+
+If you are using the npm alias, the build step is:
+  npm run setup:docker-worker
+EOF

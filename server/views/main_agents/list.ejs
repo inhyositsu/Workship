@@ -1,0 +1,104 @@
+<%- include('../partials/header') %>
+
+<% const runningCount = runningRows.length; %>
+<% const mainAgentReadiness = setupState.main_agent_readiness || {}; %>
+<% const primaryHref = activeRow
+  ? `/main-agent/${activeRow.id}`
+  : (launchGate.canCreate ? '/main-agent/new' : launchGate.blockedHref); %>
+<% const primaryLabel = activeRow
+  ? 'Open running Main Agent'
+  : (launchGate.canCreate ? 'Start Main Agent' : launchGate.blockedLabel); %>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Main Agent</h1>
+    <p class="page-subtitle">Browser 主控 session 清單，列出可開啟、可停止、可刪除的 Main Agent sessions。</p>
+  </div>
+  <div class="row gap-tight wrap">
+    <a class="btn btn-ghost" href="/live-agents">Legacy Live Agents</a>
+    <a class="btn btn-primary" href="<%= primaryHref %>"><%= primaryLabel %></a>
+  </div>
+</div>
+
+<section class="card mb-2">
+  <div class="card-body">
+    <div class="row between gap-tight wrap">
+      <div>
+        <strong>Main Agent runtime</strong>
+        <div class="muted">
+          <span>selected runtime: <%= runtime.label %></span>
+          · <span>running: <%= runningCount %></span>
+          · <span>available backends: <%= availableBackends %></span>
+        </div>
+      </div>
+      <div class="row gap-tight wrap">
+        <% if (activeRow) { %>
+          <a class="btn" href="<%= primaryHref %>"><%= primaryLabel %></a>
+        <% } else if (launchGate.canCreate) { %>
+          <a class="btn" href="<%= primaryHref %>"><%= primaryLabel %></a>
+        <% } else { %>
+          <button class="btn" type="button" disabled>Start Main Agent</button>
+        <% } %>
+      </div>
+    </div>
+    <% if (!launchGate.canCreate) { %>
+      <p class="muted mt-2"><%= mainAgentReadiness.reason || 'Main Agent is not ready yet.' %></p>
+      <% if (launchGate.blockedHref && launchGate.blockedHref !== '/setup') { %>
+        <p class="muted"><a href="<%= launchGate.blockedHref %>"><%= launchGate.blockedLabel %></a></p>
+      <% } else if (launchGate.blockedHref === '/setup') { %>
+        <p class="muted"><a href="/setup">Open setup</a></p>
+      <% } %>
+    <% } %>
+  </div>
+</section>
+
+<% if (rows.length === 0) { %>
+  <div class="empty">
+    <div>尚無 Main Agent session。</div>
+    <% if (launchGate.canCreate) { %>
+      <a class="btn btn-primary" href="/main-agent/new">Start Main Agent</a>
+    <% } else { %>
+      <button class="btn btn-primary" type="button" disabled><%= launchGate.blockedLabel || 'Start Main Agent' %></button>
+      <% if (launchGate.blockedHref) { %>
+        <a class="btn" href="<%= launchGate.blockedHref %>"><%= launchGate.blockedLabel %></a>
+      <% } %>
+    <% } %>
+  </div>
+<% } else { %>
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>標題</th>
+        <th>Backend</th>
+        <th>狀態</th>
+        <th>VM</th>
+        <th>建立</th>
+        <th>更新</th>
+        <th>結束</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% rows.forEach((session) => { %>
+        <tr class="<%= activeRow && activeRow.id === session.id ? 'active' : '' %>">
+          <td><a href="/main-agent/<%= session.id %>"><%= session.id.slice(0, 8) %></a></td>
+          <td>
+            <a href="/main-agent/<%= session.id %>" class="tbl-link"><%= session.title %></a>
+            <div class="row gap-tight mt-tight">
+              <span class="mono faint text-xs"><%= session.id %></span>
+              <span class="badge">main-agent</span>
+            </div>
+          </td>
+          <td><%= session.backend %></td>
+          <td><%- include('../partials/ui/status', { status: session.status }) %></td>
+          <td><%= session.vm_id ?? '—' %></td>
+          <td><%= formatTime(session.created_at) %></td>
+          <td><%= formatTime(session.updated_at) %></td>
+          <td><%= session.ended_at ? formatTime(session.ended_at) : '—' %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

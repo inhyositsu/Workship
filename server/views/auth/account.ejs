@@ -1,0 +1,107 @@
+<%- include('../partials/header') %>
+
+<h1>帳號</h1>
+<dl>
+  <dt>帳號</dt><dd><%= user.username %></dd>
+  <dt>角色</dt><dd><%= user.role %></dd>
+</dl>
+
+<section class="auth-panel">
+  <h2>變更密碼</h2>
+  <% if (error) { %><p class="auth-error"><%= error %></p><% } %>
+  <% if (ok) { %><p class="auth-ok"><%= ok %></p><% } %>
+  <form data-csrf="_csrf" method="POST" action="/account/password">
+    <%- include('../partials/csrf') %>
+    <label>目前密碼
+      <input name="current_password" type="password" autocomplete="current-password" required>
+    </label>
+    <label>新密碼
+      <input name="new_password" type="password" autocomplete="new-password" required>
+    </label>
+    <button type="submit">更新密碼</button>
+  </form>
+</section>
+
+<section class="auth-panel">
+  <h2>兩步驟驗證</h2>
+  <dl>
+    <dt>狀態</dt><dd><%= totpState.status %></dd>
+  </dl>
+
+  <% if (recoveryCodes && recoveryCodes.length) { %>
+    <div class="recovery-codes">
+      <p class="auth-ok">救援碼只會顯示一次。離開此頁前請妥善保存。</p>
+      <ul>
+        <% for (const code of recoveryCodes) { %>
+          <li><code><%= code %></code></li>
+        <% } %>
+      </ul>
+    </div>
+  <% } %>
+
+  <% if (enrollment) { %>
+    <div class="totp-enrollment">
+      <h3>驗證器設定</h3>
+      <p>手動輸入 secret: <code><%= enrollment.secret_b32 %></code></p>
+      <p>otpauth URI: <code><%= enrollment.otpauth_uri %></code></p>
+      <form data-csrf="_csrf" method="POST" action="/account/totp/enable">
+        <%- include('../partials/csrf') %>
+        <label>目前密碼
+          <input name="current_password" type="password" autocomplete="current-password" required>
+        </label>
+        <label>驗證器代碼
+          <input name="token" inputmode="numeric" autocomplete="one-time-code" required>
+        </label>
+        <button type="submit">啟用兩步驟驗證</button>
+      </form>
+    </div>
+  <% } else if (totpState.status !== 'enabled') { %>
+    <form data-csrf="_csrf" method="POST" action="/account/totp/start">
+      <%- include('../partials/csrf') %>
+      <label>既有驗證器 secret(可選)
+        <input name="secret_b32" autocomplete="off" spellcheck="false" placeholder="Base32 secret">
+      </label>
+      <button type="submit">開始設定驗證器</button>
+    </form>
+  <% } %>
+
+  <% if (totpState.status === 'enabled') { %>
+    <form data-csrf="_csrf" method="POST" action="/account/totp/recovery-codes">
+      <%- include('../partials/csrf') %>
+      <label>目前密碼
+        <input name="current_password" type="password" autocomplete="current-password" required>
+      </label>
+      <label>驗證器或救援碼
+        <input name="token" autocomplete="one-time-code" required>
+      </label>
+      <button type="submit">重新產生救援碼</button>
+    </form>
+
+    <form data-csrf="_csrf" method="POST" action="/account/totp/disable">
+      <%- include('../partials/csrf') %>
+      <label>目前密碼
+        <input name="current_password" type="password" autocomplete="current-password" required>
+      </label>
+      <label>驗證器或救援碼
+        <input name="token" autocomplete="one-time-code" required>
+      </label>
+      <button type="submit">停用兩步驟驗證</button>
+    </form>
+  <% } %>
+</section>
+
+<h2>最近登入事件</h2>
+<table>
+  <thead><tr><th>時間</th><th>類型</th><th>IP</th></tr></thead>
+  <tbody>
+    <% for (const e of events) { %>
+      <tr>
+        <td><%= formatTime(e.created_at) %></td>
+        <td><%= e.kind %></td>
+        <td><%= e.ip %></td>
+      </tr>
+    <% } %>
+  </tbody>
+</table>
+
+<%- include('../partials/footer') %>

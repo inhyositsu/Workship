@@ -1,0 +1,30 @@
+node_modules/
+*.log
+*.pid
+.lock
+
+# SQLite runtime
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+
+# Git mirrors (live outside repo at ~/.workship/), mark here just in case.
+# Leading slash anchors to repo root so server/views/mirrors/ stays tracked.
+/mirrors/
+
+# NFS exports (live at /exports, not inside repo)
+
+# Local UI handoff/reference files
+/handoff/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
+
+# Claude Code per-user
+.claude/settings.local.json
+
+# Codex per-user/session files
+.codex

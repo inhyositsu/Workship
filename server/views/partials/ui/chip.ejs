@@ -1,0 +1,9 @@
+<%
+const _label = String(typeof label !== 'undefined' ? label : '');
+const _href = typeof href !== 'undefined' ? href : null;
+const _kind = typeof kind !== 'undefined' ? kind : null;
+const _icon = typeof iconName !== 'undefined' ? iconName : (typeof icon !== 'undefined' ? icon : null);
+const _tone = typeof tone !== 'undefined' ? tone : null;
+const _class = ui.classList(['chip', _kind ? `chip--${_kind}` : '', _tone ? `chip--tone-${_tone}` : '']);
+const _tag = _href ? 'a' : 'span';
+%><<%= _tag %> class="<%= _class %>"<% if (_href) { %> href="<%= ui.esc(_href) %>"<% } %>><% if (_icon) { %><span class="chip-icon" aria-hidden="true"><%- ui.icon(_icon) %></span><% } %><span class="chip-label"><%= _label %></span></<%= _tag %>>

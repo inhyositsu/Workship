@@ -1,0 +1,8 @@
+<%
+const _tabs = Array.isArray(tabs) ? tabs : [];
+const _active = String(typeof active !== 'undefined' ? active : (_tabs[0] && _tabs[0].id) || '');
+%><nav class="tabs" data-tabs role="tablist">
+<% _tabs.forEach(function (t) { const id = String(t.id); const activeTab = id === _active; %>
+  <button class="tab<%= activeTab ? ' active is-active' : '' %>" type="button" role="tab" data-tab-target="<%= ui.esc(id) %>" aria-selected="<%= activeTab ? 'true' : 'false' %>"><%= t.label %><% if (t.count != null) { %> <span class="tab-count"><%= t.count %></span><% } %></button>
+<% }); %>
+</nav>

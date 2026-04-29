@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="<%= typeof lang !== 'undefined' && lang === 'en' ? 'en' : 'zh-TW' %>" class="theme-dark dens-cozy">
+<head>
+  <meta charset="utf-8">
+  <title><%= typeof title !== 'undefined' ? title : 'Workship' %></title>
+  <script>
+    (function () {
+      var theme = localStorage.getItem('ws-theme') || 'dark';
+      var density = localStorage.getItem('ws-density') || 'cozy';
+      document.documentElement.className = 'theme-' + theme + ' dens-' + density;
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/style.css?v=20260429-enrollment-ui">
+  <link rel="stylesheet" href="/static/css/components.css?v=20260429-enrollment-ui">
+</head>
+<body>
+<% if (typeof currentUser !== 'undefined' && currentUser) { %>
+<div class="app">
+  <%- include('sidebar') %>
+  <main class="main">
+    <%- include('topbar') %>
+    <div class="page page-padded">
+<% } else { %>
+<main>
+<% } %>

@@ -1,0 +1,6 @@
+<%
+const _kind = String(typeof kind !== 'undefined' ? kind : '');
+const _value = String(typeof value !== 'undefined' ? value : '');
+const _meta = ui.semantics.badgeMeta(_kind, _value);
+const _label = typeof label !== 'undefined' && label != null ? label : _meta.label;
+%><span class="<%= ui.badgeClass(_kind, _value) %>" data-kind="<%= ui.esc(_kind) %>" data-value="<%= ui.esc(_value) %>" data-hue="<%= ui.esc(_meta.hue) %>"><%= _label %></span>

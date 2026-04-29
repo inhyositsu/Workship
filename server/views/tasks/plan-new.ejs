@@ -1,0 +1,57 @@
+<%- include('../partials/header') %>
+
+<h1>派 Planner task</h1>
+
+<p class="muted">
+  Planner CT 會讀 Brief + 選到的 repo(<strong>唯讀</strong>),產出 PLAN.md 回傳。
+  你會在 <code>waiting-plan-review</code> 狀態下審查 / 編輯 / 送回修;核准後才建立實作任務。
+</p>
+
+<form data-csrf="_csrf" method="POST" action="/tasks/plan">
+  <%- include('../partials/csrf') %>
+  <label>標題<input name="title" required size="60"></label>
+
+  <label>角色(給 Planner CT 的額外身份提示,可選)
+    <select name="role">
+      <option value="">(不指定)</option>
+      <% roles.forEach(r => { %>
+        <option value="<%= r.name %>"><%= r.name %></option>
+      <% }) %>
+    </select>
+  </label>
+
+  <label>Brief(需求描述 — 寫給 Planner 看,一兩句話就好)
+    <textarea name="brief_md" rows="8" cols="80" required
+      placeholder="用簡短文字描述要做什麼。Planner 會讀目標 repo 後把它擴寫成完整的 PLAN.md。&#10;例:「Workship 的 dispatcher 偵測 worker 回 401 時應自動 fail task,避免 credential broker 失效時 task 卡死」"></textarea>
+  </label>
+
+  <fieldset>
+    <legend>涉及 Repos(Planner 會 clone 進 ~/Dev/ 唯讀閱讀)</legend>
+    <% if (mirrors.length === 0) { %>
+      <p class="muted">尚未登錄任何 Git Repo。</p>
+    <% } %>
+    <% mirrors.forEach(m => { %>
+      <div><label><input type="checkbox" name="resources" value="<%= m.name %>"> <%= m.name %></label></div>
+    <% }) %>
+  </fieldset>
+
+  <fieldset>
+    <legend>NFS 掛載(bulk 資源,Planner 可讀)</legend>
+    <% if (assets.length === 0) { %>
+      <p class="muted">尚未登錄任何 asset。</p>
+    <% } %>
+    <% assets.forEach(a => { %>
+      <div><label><input type="checkbox" name="resources" value="<%= a.name %>"> <%= a.name %></label></div>
+    <% }) %>
+  </fieldset>
+
+  <label>相依 Task IDs（每列一個）
+    <textarea name="depends_on" rows="5" placeholder="例如：
+abc123...
+def456..."></textarea>
+  </label>
+
+  <button type="submit" class="button">派 Planner</button>
+</form>
+
+<%- include('../partials/footer') %>

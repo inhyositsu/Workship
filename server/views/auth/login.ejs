@@ -1,0 +1,48 @@
+<%- include('../partials/header') %>
+<%
+  const text = {
+    zh: {
+      setupTitle: '建立 Workship 管理員',
+      loginTitle: '登入 Workship',
+      setupHint: '尚未建立 UI 管理員。請建立第一個瀏覽器管理帳號。',
+      account: '帳號',
+      password: '密碼',
+      create: '建立管理員',
+      login: '登入',
+      switchLang: 'English',
+    },
+    en: {
+      setupTitle: 'Setup Workship Admin',
+      loginTitle: 'Login to Workship',
+      setupHint: 'No UI admin exists yet. Create the first browser admin account.',
+      account: 'Username',
+      password: 'Password',
+      create: 'Create admin',
+      login: 'Login',
+      switchLang: '繁體中文',
+    },
+  }[lang === 'en' ? 'en' : 'zh'];
+  const nextLang = lang === 'en' ? 'zh-TW' : 'en';
+%>
+
+<section class="auth-panel">
+  <h1><%= setup ? text.setupTitle : text.loginTitle %></h1>
+  <% if (setup) { %>
+    <p class="muted"><%= text.setupHint %></p>
+  <% } %>
+  <p class="muted"><a href="/login?lang=<%= nextLang %>&next=<%= encodeURIComponent(next) %>"><%= text.switchLang %></a></p>
+  <% if (error) { %><p class="auth-error"><%= error %></p><% } %>
+  <form data-csrf="_csrf" method="POST" action="/login" class="auth-form">
+    <%- include('../partials/csrf') %>
+    <input type="hidden" name="next" value="<%= next %>">
+    <label><%= text.account %>
+      <input name="username" autocomplete="username" required>
+    </label>
+    <label><%= text.password %>
+      <input name="password" type="password" autocomplete="<%= setup ? 'new-password' : 'current-password' %>" required>
+    </label>
+    <button type="submit"><%= setup ? text.create : text.login %></button>
+  </form>
+</section>
+
+<%- include('../partials/footer') %>

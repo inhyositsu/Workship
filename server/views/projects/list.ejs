@@ -1,0 +1,37 @@
+<%- include('../partials/header') %>
+
+<h1>專案</h1>
+<p class="muted">專案 / Pipeline 進度由 Workship DB 管理，不寫入產品 repo。</p>
+
+<section class="card">
+  <h2>新增專案</h2>
+  <form data-csrf="_csrf" method="POST" action="/projects">
+    <%- include('../partials/csrf') %>
+    <label>Key <input name="key" required pattern="[A-Za-z0-9._-]+" placeholder="ExampleApp"></label>
+    <label>名稱 <input name="name" required placeholder="ExampleApp"></label>
+    <label>描述 <textarea name="description" rows="2"></textarea></label>
+    <label>Metadata JSON <textarea name="metadata_json" rows="3">{}</textarea></label>
+    <button type="submit">建立</button>
+  </form>
+</section>
+
+<h2>已登錄</h2>
+<% if (projects.length === 0) { %>
+  <p class="muted">尚無專案。</p>
+<% } else { %>
+  <table>
+    <thead><tr><th>Key</th><th>名稱</th><th>描述</th><th>更新時間</th></tr></thead>
+    <tbody>
+      <% projects.forEach(p => { %>
+        <tr>
+          <td><a href="/projects/<%= encodeURIComponent(p.id) %>"><%= p.key %></a></td>
+          <td><%= p.name %></td>
+          <td><%= p.description %></td>
+          <td><%= formatTime(p.updated_at) %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

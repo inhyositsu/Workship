@@ -1,0 +1,51 @@
+<%- include('../partials/header') %>
+
+<h1><%= d.title %></h1>
+
+<section class="task-meta">
+  <dl>
+    <dt>草稿 ID</dt><dd><code><%= d.id %></code></dd>
+    <dt>角色</dt><dd><%= d.role %></dd>
+    <dt>建立</dt><dd><%= formatTime(d.created_at) %></dd>
+    <dt>最後修改</dt><dd><%= formatTime(d.updated_at) %></dd>
+  </dl>
+</section>
+
+<section class="task-actions">
+  <form data-csrf="_csrf" method="POST" action="/drafts/<%= d.id %>/submit" class="form-inline">
+    <%- include('../partials/csrf') %>
+    <button class="button">送出並派工(建立新任務)</button>
+  </form>
+  <a class="button" href="/drafts/<%= d.id %>/edit">編輯</a>
+  <form data-csrf="_csrf" method="POST" action="/drafts/<%= d.id %>/delete" class="form-inline" onsubmit="return confirm('確定要刪除此草稿嗎?(已派出的任務不受影響)')">
+    <%- include('../partials/csrf') %>
+    <%- include('../partials/ui/button', { intent: 'danger', label: '刪除草稿', type: 'submit' }) %>
+  </form>
+</section>
+
+<section class="task-plan">
+  <h3>計劃內容</h3>
+  <pre><%= d.plan_md %></pre>
+</section>
+
+<section>
+  <h3>由此草稿派出的任務</h3>
+  <% if (recent.length === 0) { %>
+    <p class="muted">此草稿尚未派出過任務。</p>
+  <% } else { %>
+    <table>
+      <thead><tr><th>任務 ID</th><th>狀態</th><th>建立時間</th></tr></thead>
+      <tbody>
+        <% recent.forEach(t => { %>
+          <tr>
+            <td><a href="/tasks/<%= t.id %>"><%= t.id.slice(0,8) %></a></td>
+            <td><%- include('../partials/ui/status', { status: t.status }) %></td>
+            <td><%= formatTime(t.created_at) %></td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  <% } %>
+</section>
+
+<%- include('../partials/footer') %>

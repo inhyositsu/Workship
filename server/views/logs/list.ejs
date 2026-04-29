@@ -1,0 +1,23 @@
+<%- include('../partials/header') %>
+
+<h1>日誌</h1>
+
+<% if (events.length === 0) { %>
+  <p class="muted">尚無事件。</p>
+<% } else { %>
+  <table>
+    <thead><tr><th>時間</th><th>任務</th><th>類型</th><th>內容</th></tr></thead>
+    <tbody>
+      <% events.forEach(e => { %>
+        <tr>
+          <td><time><%= formatTime(e.timestamp) %></time></td>
+          <td><%= e.task_title ?? e.task_id.slice(0,8) %></td>
+          <td><%= e.type %></td>
+          <td><code><%= e.payload_json %></code></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

@@ -1,0 +1,36 @@
+<%- include('../partials/header') %>
+
+<h1>新增草稿</h1>
+
+<form data-csrf="_csrf" method="POST" action="/drafts">
+  <%- include('../partials/csrf') %>
+  <label>標題<input name="title" required></label>
+
+  <label>角色
+    <select name="role">
+      <option value="">(不指定)</option>
+      <% roles.forEach(r => { %>
+        <option value="<%= r.name %>"><%= r.name %></option>
+      <% }) %>
+    </select>
+  </label>
+
+  <label>涉及 Repos(JSON 陣列)
+    <textarea name="repos" rows="4" placeholder='[{"name":"ExamplePackets","github_url":"git@github.com:workship/ExamplePackets.git","base_branch":"main"}]'></textarea>
+  </label>
+
+  <label>NFS 掛載
+    <% if (assets.length === 0) { %><p class="muted">尚未登錄任何資源。</p><% } %>
+    <% assets.forEach(a => { %>
+      <div><input type="checkbox" name="mounts" value="<%= a.name %>"> <%= a.name %></div>
+    <% }) %>
+  </label>
+
+  <label>任務描述 / 計劃(Markdown)
+    <textarea name="plan" rows="20" required placeholder="## 目標&#10;&#10;## 步驟&#10;&#10;## 驗收條件&#10;&#10;## 禁止事項"></textarea>
+  </label>
+
+  <button type="submit" class="button">儲存草稿</button>
+</form>
+
+<%- include('../partials/footer') %>

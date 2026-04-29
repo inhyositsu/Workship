@@ -1,0 +1,171 @@
+<%- include('../partials/header') %>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Components</h1>
+    <p class="page-subtitle">Semantic UI partial kitchen sink for design QA.</p>
+  </div>
+</div>
+
+<section class="dashboard-grid">
+  <article class="dashboard-main-card">
+    <%- include('../partials/ui/card-open', { title: 'Status', count: statuses.length }) %>
+      <div class="row gap-tight wrap">
+        <% statuses.forEach((item) => { %>
+          <%- include('../partials/ui/status', { status: item.status }) %>
+        <% }) %>
+      </div>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Badges', count: badges.length }) %>
+      <div class="row gap-tight wrap">
+        <% badges.forEach((item) => { %>
+          <%- include('../partials/ui/badge', { kind: item.kind, value: item.value }) %>
+        <% }) %>
+      </div>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Buttons' }) %>
+      <div class="row gap-tight wrap">
+        <%- include('../partials/ui/button', { label: 'Default' }) %>
+        <%- include('../partials/ui/button', { intent: 'primary', label: 'Primary' }) %>
+        <%- include('../partials/ui/button', { intent: 'danger', label: 'Danger' }) %>
+        <%- include('../partials/ui/button', { intent: 'ghost', label: 'Ghost' }) %>
+        <%- include('../partials/ui/button', { intent: 'primary', size: 'sm', label: 'Small' }) %>
+      </div>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Tabs' }) %>
+      <% const tabs = [
+        { id: 'plan', label: 'Plan' },
+        { id: 'summary', label: 'Summary', count: 2 },
+        { id: 'findings', label: 'Findings', count: 5 },
+      ]; %>
+      <%- include('../partials/ui/tabs', { tabs, active: 'plan' }) %>
+      <%- include('../partials/ui/tab-panel-open', { id: 'plan', active: 'plan' }) %>
+        <p class="muted">Plan panel rendered with open / close partials.</p>
+      <%- include('../partials/ui/tab-panel-close') %>
+      <%- include('../partials/ui/tab-panel-open', { id: 'summary', active: 'plan' }) %>
+        <p class="muted">Summary panel.</p>
+      <%- include('../partials/ui/tab-panel-close') %>
+      <%- include('../partials/ui/tab-panel-open', { id: 'findings', active: 'plan' }) %>
+        <p class="muted">Findings panel.</p>
+      <%- include('../partials/ui/tab-panel-close') %>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Diff' }) %>
+      <%- include('../partials/ui/diff', {
+        hunks: [{
+          header: '@@ -1,3 +1,3 @@',
+          lines: [
+            { kind: 'ctx', oldNo: 1, newNo: 1, text: 'const title = "Workship";' },
+            { kind: 'del', oldNo: 2, newNo: null, text: 'const status = "old";' },
+            { kind: 'add', oldNo: null, newNo: 2, text: 'const status = "semantic";' },
+          ],
+        }],
+      }) %>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Findings' }) %>
+      <div class="finding">
+        <div class="finding-icon finding-sev-warn" aria-hidden="true">!</div>
+        <div>
+          <div class="finding-title">Potential regression in publish flow</div>
+          <div class="finding-meta">Reviewer flagged one path that needs manual verification.</div>
+          <div class="finding-loc">
+            <span class="dim">server/publish.js</span><span class="faint">:42</span>
+          </div>
+        </div>
+      </div>
+      <div class="finding">
+        <div class="finding-icon finding-sev-info" aria-hidden="true">i</div>
+        <div>
+          <div class="finding-title">Informational finding</div>
+          <div class="finding-meta">Used for non-blocking review notes.</div>
+        </div>
+      </div>
+      <div class="finding">
+        <div class="finding-icon finding-sev-fail" aria-hidden="true">x</div>
+        <div>
+          <div class="finding-title">Blocking finding</div>
+          <div class="finding-meta">Used when a change should not be published.</div>
+        </div>
+      </div>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Table / Form Controls' }) %>
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>Status</th>
+            <th>Title</th>
+            <th>Updated</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><%- include('../partials/ui/status', { status: 'running' }) %></td>
+            <td><a class="tbl-link" href="#">Example task row</a></td>
+            <td class="mono faint text-sm">09:32</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="form-row mt-2">
+        <input class="input" value="Input control">
+        <select class="select"><option>Select control</option></select>
+        <%- include('../partials/ui/button', { intent: 'primary', label: 'Submit' }) %>
+      </div>
+      <textarea class="textarea mt-2" rows="3">Textarea control</textarea>
+    <%- include('../partials/ui/card-close') %>
+  </article>
+
+  <aside class="dashboard-side">
+    <%- include('../partials/ui/card-open', { title: 'Chips' }) %>
+      <div class="row gap-tight wrap">
+        <%- include('../partials/ui/chip', { kind: 'repo', icon: 'folder', label: 'Workship' }) %>
+        <%- include('../partials/ui/chip', { kind: 'branch', icon: 'git-fork', label: 'refactor/ui-architecture-v2' }) %>
+        <%- include('../partials/ui/chip', { kind: 'pr', icon: 'file-edit', label: 'PR #12', href: '#' }) %>
+        <%- include('../partials/ui/chip', { tone: 'add', label: '+128' }) %>
+        <%- include('../partials/ui/chip', { tone: 'del', label: '-42' }) %>
+      </div>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Timeline' }) %>
+      <%- include('../partials/ui/timeline', {
+        events: [
+          { status: 'queued', label: 'Queued', meta: 'waiting for worker', time: '09:10' },
+          { status: 'running', label: 'Running', meta: 'CT 104', time: '09:12' },
+          { status: 'reviewing', label: 'Reviewing', meta: 'fresh context', time: '09:20' },
+          { status: 'done', label: 'Done', meta: 'ready', time: '09:30' },
+          { status: 'failed', label: 'Failed sample', meta: 'error state', time: '09:31' },
+        ],
+      }) %>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Key / Value' }) %>
+      <%- include('../partials/ui/kv', {
+        items: [
+          { label: 'Repo', value: 'Workship', mono: true },
+          { label: 'Mode', value: 'implement' },
+          { label: 'Worker', value: 'codex', mono: true },
+        ],
+      }) %>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Terminal' }) %>
+      <%- include('../partials/ui/term', { size: 'short', text: '$ npm run lint:style\nlint:style report -- 0 new architecture errors' }) %>
+    <%- include('../partials/ui/card-close') %>
+
+    <%- include('../partials/ui/card-open', { title: 'Minimap' }) %>
+      <nav class="minimap">
+        <div class="minimap-title">Sections</div>
+        <a class="active" href="#">Plan</a>
+        <a href="#">Summary</a>
+        <a href="#">Findings</a>
+        <a href="#">Diff</a>
+      </nav>
+    <%- include('../partials/ui/card-close') %>
+  </aside>
+</section>
+
+<%- include('../partials/footer') %>

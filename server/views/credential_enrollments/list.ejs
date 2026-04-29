@@ -1,0 +1,59 @@
+<%- include('../partials/header') %>
+
+<h1>登入憑證</h1>
+
+<p class="muted">
+  透過瀏覽器在 ephemeral runtime 內執行官方 CLI login，然後再把 auth 檔匯入現有 credential pool。
+</p>
+
+<section class="card-grid">
+  <% providers.forEach((provider) => { %>
+    <article class="card">
+      <h3><%= provider.label %></h3>
+      <p class="muted"><code><%= provider.loginHint %></code></p>
+      <p class="muted">Auth path: <code><%= provider.authPath %></code></p>
+      <pre class="muted enrollment-help"><%= provider.helpMd %></pre>
+      <form data-csrf="_csrf" method="POST" action="/credential-enrollments" class="form-inline">
+        <%- include('../partials/csrf') %>
+        <input type="hidden" name="provider" value="<%= provider.id %>">
+        <button type="submit">開啟登入憑證專用的終端機</button>
+      </form>
+    </article>
+  <% }) %>
+</section>
+
+<section class="mt-2">
+  <h2>最近 session</h2>
+  <% if (sessions.length === 0) { %>
+    <div class="empty">尚無 enrollment session。</div>
+  <% } else { %>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Provider</th>
+          <th>狀態</th>
+          <th>Runtime</th>
+          <th>目標 slot</th>
+          <th>更新時間</th>
+          <th>錯誤</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% sessions.forEach((s) => { %>
+          <tr>
+            <td><a href="/credential-enrollments/<%= s.id %>"><code><%= s.id.slice(0, 8) %></code></a></td>
+            <td><%= s.provider %></td>
+            <td><%- include('../partials/ui/badge', { kind: 'credential', value: s.status, label: s.status }) %></td>
+            <td><code><%= s.runtime_id ? s.runtime_id.slice(0, 18) : '—' %></code></td>
+            <td><%= s.target_slot_id ?? '—' %></td>
+            <td><%= formatTime(s.updated_at) %></td>
+            <td><%= s.error || '—' %></td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  <% } %>
+</section>
+
+<%- include('../partials/footer') %>

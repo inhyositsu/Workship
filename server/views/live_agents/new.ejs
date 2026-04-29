@@ -1,0 +1,34 @@
+<%- include('../partials/header') %>
+
+<h1>新增 Live Agent</h1>
+
+<form data-csrf="_csrf" method="POST" action="/live-agents">
+  <%- include('../partials/csrf') %>
+  <label>標題
+    <input name="title" required value="Live Agent Session">
+  </label>
+
+  <label>Backend
+    <select name="backend">
+      <% if (backends.length === 0) { %>
+        <option value="">（尚未有可用 backend）</option>
+      <% } else { %>
+        <% backends.forEach((b) => { %>
+          <option value="<%= b.id %>" <%= b.selected ? 'selected' : '' %>><%= b.label %>（<%= b.id %>）</option>
+        <% }) %>
+      <% } %>
+    </select>
+  </label>
+
+  <button type="submit" class="button">建立並啟動</button>
+</form>
+
+<p class="muted">
+  建立後會立即建立 live session（狀態 starting）並嘗試開啟 CT。
+</p>
+
+<p>
+  <a href="/live-agents">← 回 Live Agents</a>
+</p>
+
+<%- include('../partials/footer') %>

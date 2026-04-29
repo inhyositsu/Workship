@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+
+const { createEmptyMirror } = require('../server/routes/mirrors');
+
+async function main() {
+  const [name, defaultBranch = 'main'] = process.argv.slice(2);
+  if (!name) {
+    console.error('Usage: scripts/workship-create-empty-mirror <repo_name> [default_branch]');
+    process.exit(2);
+  }
+
+  const result = await createEmptyMirror({ name, defaultBranch });
+  const status = result.existed ? 'exists' : 'created';
+  console.log(`${status} ${result.name} ${result.localPath}`);
+}
+
+main().catch((err) => {
+  console.error(err.message || String(err));
+  process.exit(1);
+});

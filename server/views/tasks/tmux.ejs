@@ -1,0 +1,95 @@
+<%- include('../partials/header') %>
+
+<h1>
+  Worker tmux ·
+  <a href="/tasks/<%= t.id %>"><%= t.title %></a>
+</h1>
+
+<p class="muted">
+  Task <code><%= t.id.slice(0,8) %></code> ·
+  <span id="status-badge"><%- include('../partials/ui/status', { status: t.status }) %></span> ·
+  CT <code><%= t.vm_id %></code> ·
+  <span id="poll-status">live</span>
+</p>
+
+<% if (['running','coding','reviewing','dispatching','publishing'].includes(t.status)) { %>
+  <form id="send-form" class="form-row mt-1">
+    <input type="text" name="input" placeholder="輸入要送進 tmux 的內容(按送出會附 Enter)"
+           class="input-flex input-mono" autofocus>
+    <label class="form-row-tight text-12">
+      <input type="checkbox" name="enter" value="false"> 不送 Enter
+    </label>
+    <button type="submit" class="button">送出</button>
+  </form>
+<% } %>
+
+<pre id="tmux-pane" class="terminal-block"><%= out %></pre>
+
+<p>
+  <label class="text-12">
+    <input type="checkbox" id="follow" checked> 自動捲到最下面(取消則保留捲軸位置)
+  </label>
+  &nbsp;·&nbsp;
+  <a class="button" href="/tasks/<%= t.id %>">回 task 頁</a>
+</p>
+
+<script>
+(function() {
+  const pane = document.getElementById('tmux-pane');
+  const followCb = document.getElementById('follow');
+  const pollStatus = document.getElementById('poll-status');
+  const taskId = <%- JSON.stringify(t.id) %>;
+  const terminalStatuses = ['done','failed','rejected','cancelled','dependency-failed','waiting-review','waiting-to-publish'];
+  const currentStatus = <%- JSON.stringify(t.status) %>;
+
+  function scrollBottom() { pane.scrollTop = pane.scrollHeight; }
+  if (followCb.checked) scrollBottom();
+
+  async function poll() {
+    try {
+      const r = await fetch(`/tasks/${taskId}/tmux.txt`, { cache: 'no-store' });
+      const text = await r.text();
+      if (text !== pane.textContent) {
+        // remember scroll state before update
+        const atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 8;
+        pane.textContent = text;
+        if (followCb.checked && atBottom) scrollBottom();
+      }
+      pollStatus.textContent = 'live';
+    } catch (e) {
+      pollStatus.textContent = 'paused (connection lost)';
+    }
+  }
+
+  // Stop polling if status is terminal (saves cycles)
+  if (!terminalStatuses.includes(currentStatus)) {
+    setInterval(poll, 2000);
+  } else {
+    pollStatus.textContent = 'frozen (task ' + currentStatus + ')';
+  }
+
+  // Send-keys form (if visible)
+  const form = document.getElementById('send-form');
+  if (form) {
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(form);
+      const input = fd.get('input') || '';
+      const enter = fd.get('enter') === 'false' ? false : true;
+      const resp = await fetch(`/tasks/${taskId}/tmux`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: new URLSearchParams({ input, enter: enter ? 'true' : 'false' }),
+      });
+      if (resp.ok || resp.redirected) {
+        form.querySelector('input[name=input]').value = '';
+        setTimeout(poll, 200);
+      } else {
+        alert('送出失敗:' + resp.status);
+      }
+    });
+  }
+})();
+</script>
+
+<%- include('../partials/footer') %>

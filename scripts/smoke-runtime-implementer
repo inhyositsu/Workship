@@ -1,0 +1,316 @@
+#!/usr/bin/env node
+
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const IMAGE = 'workship-worker:manual';
+const DOCKER_RUNTIME_PREFIX = 'docker:';
+const WORKSHIP_URL = process.env.WORKSHIP_URL || 'http://127.0.0.1:3000';
+const ADMIN_TOKEN = process.env.WORKSHIP_ADMIN_TOKEN;
+const SAFE_REPO_ENV = 'WORKSHIP_SMOKE_IMPLEMENTER_SAFE_REPO';
+
+if (!ADMIN_TOKEN) {
+  throw new Error('missing WORKSHIP_ADMIN_TOKEN');
+}
+
+const TERMINAL_FAILURE_STATES = new Set([
+  'failed',
+  'review-failed',
+  'rejected',
+  'cancelled',
+  'publish-failed',
+]);
+const DEFAULT_CONTAINER_STOP_TIMEOUT_MS = 120_000;
+const DEFAULT_CONTAINER_STOP_POLL_MS = 2_000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function docker(args, opts = {}) {
+  return execFileSync('docker', args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: opts.maxBuffer || 32 * 1024 * 1024,
+  }).trim();
+}
+
+function dockerExists(args) {
+  try {
+    return docker(args);
+  } catch {
+    return null;
+  }
+}
+
+function dockerContainerId(runtimeRef) {
+  const value = String(runtimeRef || '');
+  return value.startsWith(DOCKER_RUNTIME_PREFIX)
+    ? value.slice(DOCKER_RUNTIME_PREFIX.length)
+    : value;
+}
+
+async function waitForContainerStopped(vmId, {
+  timeoutMs = DEFAULT_CONTAINER_STOP_TIMEOUT_MS,
+  pollMs = DEFAULT_CONTAINER_STOP_POLL_MS,
+  inspect = dockerExists,
+} = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let lastState = null;
+  while (Date.now() < deadline) {
+    lastState = inspect(['inspect', '-f', '{{.State.Running}}', vmId]);
+    if (lastState === null || lastState === 'false') return true;
+    await sleep(pollMs);
+  }
+  throw new Error(`docker container ${vmId} is still running after waiting-to-publish (${lastState ?? 'unknown'})`);
+}
+
+function getSettings() {
+  return require('../server/settings');
+}
+
+function getDb() {
+  return require('../server/db').db;
+}
+
+function jsonBody(body) {
+  if (body == null) return undefined;
+  if (typeof body === 'string' || body instanceof URLSearchParams || Buffer.isBuffer(body)) {
+    return body;
+  }
+  return JSON.stringify(body);
+}
+
+function request(method, pathName, body, headers = {}) {
+  return fetch(`${WORKSHIP_URL.replace(/\/+$/, '')}${pathName}`, {
+    method,
+    headers,
+    body,
+    redirect: 'manual',
+  }).then(async (res) => ({
+    status: res.status,
+    headers: Object.fromEntries(res.headers.entries()),
+    text: await res.text(),
+  }));
+}
+
+async function requestJson(method, pathName, body, headers = {}) {
+  const res = await request(method, pathName, jsonBody(body), {
+    authorization: `Bearer ${ADMIN_TOKEN}`,
+    'content-type': 'application/json',
+    ...headers,
+  });
+  let parsed = null;
+  if (res.text) {
+    try {
+      parsed = JSON.parse(res.text);
+    } catch {
+      parsed = res.text;
+    }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    const message = typeof parsed === 'string' ? parsed : JSON.stringify(parsed);
+    throw new Error(`${method} ${pathName} failed (${res.status}): ${message}`);
+  }
+  return parsed;
+}
+
+function buildDockerImage() {
+  docker(['build', '--no-cache', '--pull', '-f', 'docker/worker.Dockerfile', '-t', IMAGE, '.'], {
+    maxBuffer: 16 * 1024 * 1024,
+  });
+}
+
+async function waitForTaskStatus(taskId, expectedStatus, timeoutMs = 1_200_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const status = await requestJson('GET', `/api/admin/tasks/${taskId}/status`);
+    if (status.status === expectedStatus) return status;
+    if (TERMINAL_FAILURE_STATES.has(status.status)) {
+      throw new Error(`task ${taskId} reached terminal state ${status.status}: ${status.error || '<no error>'}`);
+    }
+    await sleep(2000);
+  }
+  throw new Error(`timed out waiting for task ${taskId} to reach ${expectedStatus}`);
+}
+
+function clearTaskVm(taskId, completedAt) {
+  const db = getDb();
+  db.prepare(
+    'UPDATE tasks SET vm_id = NULL, completed_at = COALESCE(completed_at, ?) WHERE id = ?'
+  ).run(completedAt, taskId);
+}
+
+function parseArgs(argv) {
+  let repo = '';
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--repo') {
+      repo = argv[++i] || '';
+      continue;
+    }
+    if (arg.startsWith('--repo=')) {
+      repo = arg.slice('--repo='.length);
+      continue;
+    }
+    if (arg === '--help' || arg === '-h') {
+      return { help: true, repo: '' };
+    }
+    throw new Error(`unknown argument: ${arg}`);
+  }
+  return { help: false, repo };
+}
+
+function configuredSafeRepo() {
+  return String(process.env[SAFE_REPO_ENV] || '').trim();
+}
+
+async function selectRepo(explicitRepo) {
+  const allowedRepo = configuredSafeRepo();
+  if (!allowedRepo) {
+    throw new Error(
+      `missing ${SAFE_REPO_ENV}; set it to the exact disposable Git Repo name, then pass --repo <same exact name>`
+    );
+  }
+  if (explicitRepo && explicitRepo !== allowedRepo) {
+    throw new Error(
+      `refusing to use Git Repo "${explicitRepo}"; ${SAFE_REPO_ENV} is "${allowedRepo}"`
+    );
+  }
+
+  const mirrors = await requestJson('GET', '/api/admin/mirrors');
+  const exact = Array.isArray(mirrors)
+    ? mirrors.find((mirror) => String(mirror?.name || '') === allowedRepo)
+    : null;
+  if (!exact) {
+    const available = Array.isArray(mirrors)
+      ? mirrors.map((mirror) => mirror?.name).filter(Boolean).join(', ')
+      : '<unavailable>';
+    throw new Error(
+      `configured safe Git Repo "${allowedRepo}" was not found; available Git Repos: ${available}`
+    );
+  }
+  return exact.name;
+}
+
+async function ensureMirrorBranch(repo, branch, baseBranch) {
+  const db = getDb();
+  const mirror = db.prepare('SELECT local_path FROM mirrors WHERE name = ?').get(repo);
+  if (!mirror?.local_path) {
+    throw new Error(`Git Repo not found in DB for repo ${repo}`);
+  }
+  const ref = `refs/heads/${branch}`;
+  try {
+    execFileSync('git', ['-C', mirror.local_path, 'show-ref', '--verify', '--quiet', ref], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+  } catch (err) {
+    throw new Error(`feature branch missing from Workship Git Repo: ${repo}/${branch}`);
+  }
+  let commits;
+  try {
+    commits = Number(execFileSync('git', [
+      '-C',
+      mirror.local_path,
+      'rev-list',
+      '--count',
+      `${baseBranch}..${branch}`,
+    ], { encoding: 'utf8' }).trim());
+  } catch (err) {
+    throw new Error(`unable to count commits for Workship Git Repo branch: ${repo}/${branch}`);
+  }
+  if (!Number.isFinite(commits) || commits < 1) {
+    throw new Error(`feature branch has no commits over ${baseBranch}: ${repo}/${branch}`);
+  }
+  return { localPath: mirror.local_path, commits };
+}
+
+async function main() {
+  const { setSetting, getSetting } = getSettings();
+  const { help, repo: explicitRepo } = parseArgs(process.argv.slice(2));
+  if (help) {
+    console.log(
+      'usage: WORKSHIP_SMOKE_IMPLEMENTER_SAFE_REPO=<exact Git Repo name> scripts/smoke-runtime-implementer [--repo <same exact Git Repo name>]'
+    );
+    process.exit(0);
+  }
+
+  const previousRuntime = getSetting('worker_runtime', 'pve');
+  const previousBaseUrl = getSetting('workship_base_url', 'http://127.0.0.1:3000');
+  const previousGitBaseUrl = getSetting('worker_git_base_url', '');
+  let taskId = null;
+  let vmId = null;
+  let finished = false;
+
+  try {
+    const repo = await selectRepo(explicitRepo);
+    buildDockerImage();
+    setSetting('worker_runtime', 'docker');
+    setSetting('workship_base_url', 'http://host.docker.internal:3000');
+    setSetting('worker_git_base_url', 'http://host.docker.internal:9418');
+
+    const created = await requestJson('POST', '/api/admin/tasks', {
+      title: `smoke docker implement ${new Date().toISOString()}`,
+      mode: 'implement',
+      resources: [repo],
+      plan_md: [
+        'Smoke task for Docker implementer runtime.',
+        'Make a harmless change on the selected disposable Git Repo, push the feature branch,',
+        'and stop at waiting-to-publish without publishing externally.',
+      ].join(' '),
+    });
+    taskId = created.task_id;
+
+    const waiting = await waitForTaskStatus(taskId, 'waiting-to-publish');
+    vmId = waiting.vm_id;
+    if (!vmId) {
+      throw new Error(`task ${taskId} reached waiting-to-publish without vm_id`);
+    }
+    if (!Array.isArray(waiting.findings)) {
+      throw new Error('waiting-to-publish status did not include a valid findings array');
+    }
+    if (!Array.isArray(waiting.prs) || waiting.prs.length === 0) {
+      throw new Error('waiting-to-publish status did not include Workship Git Repo branches');
+    }
+
+    const branchInfo = waiting.prs[0];
+    if (!branchInfo.feature_branch) {
+      throw new Error('Workship Git Repo branch is missing feature_branch');
+    }
+    await ensureMirrorBranch(branchInfo.repo, branchInfo.feature_branch, branchInfo.default_branch || 'main');
+
+    await waitForContainerStopped(dockerContainerId(vmId));
+
+    finished = true;
+    console.log(
+      `smoke runtime implementer ok: task=${taskId} repo=${branchInfo.repo} branch=${branchInfo.feature_branch} vm=${vmId}`
+    );
+  } finally {
+    try { setSetting('worker_runtime', previousRuntime); } catch {}
+    try { setSetting('workship_base_url', previousBaseUrl); } catch {}
+    try { setSetting('worker_git_base_url', previousGitBaseUrl); } catch {}
+    if (taskId && vmId && !finished) {
+      try { docker(['rm', '-f', dockerContainerId(vmId)]); } catch {}
+      try { clearTaskVm(taskId, Math.floor(Date.now() / 1000)); } catch {}
+    }
+  }
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err.stack || err.message || String(err));
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  configuredSafeRepo,
+  parseArgs,
+  selectRepo,
+  ensureMirrorBranch,
+  buildDockerImage,
+  waitForTaskStatus,
+  waitForContainerStopped,
+};

@@ -1,0 +1,47 @@
+<%- include('../partials/header') %>
+
+<p><a href="/projects">← 專案</a></p>
+<h1><%= project.name %></h1>
+<p class="muted"><code><%= project.key %></code> <%= project.description %></p>
+
+<section class="card">
+  <h2>新增 Pipeline</h2>
+  <form data-csrf="_csrf" method="POST" action="/projects/<%= encodeURIComponent(project.id) %>/pipelines">
+    <%- include('../partials/csrf') %>
+    <label>Key <input name="key" required pattern="[A-Za-z0-9._-]+" placeholder="native-ui"></label>
+    <label>名稱 <input name="name" required placeholder="Native UI"></label>
+    <label>狀態
+      <select name="status">
+        <% pipelineStatuses.forEach(s => { %>
+          <option value="<%= s %>"><%= s %></option>
+        <% }) %>
+      </select>
+    </label>
+    <label>預設目標 repo <input name="default_target_repo" placeholder="ExampleApp"></label>
+    <label>描述 <textarea name="description" rows="2"></textarea></label>
+    <label>Metadata JSON <textarea name="metadata_json" rows="3">{}</textarea></label>
+    <button type="submit">建立</button>
+  </form>
+</section>
+
+<h2>Pipeline</h2>
+<% if (pipelines.length === 0) { %>
+  <p class="muted">尚無 pipeline。</p>
+<% } else { %>
+  <table>
+    <thead><tr><th>Key</th><th>名稱</th><th>狀態</th><th>目標 repo</th><th>更新時間</th></tr></thead>
+    <tbody>
+      <% pipelines.forEach(p => { %>
+        <tr>
+          <td><a href="/projects/pipelines/<%= encodeURIComponent(p.id) %>"><%= p.key %></a></td>
+          <td><%= p.name %></td>
+          <td><span class="badge status-<%= p.status %>"><%= p.status %></span></td>
+          <td><%= p.default_target_repo %></td>
+          <td><%= formatTime(p.updated_at) %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

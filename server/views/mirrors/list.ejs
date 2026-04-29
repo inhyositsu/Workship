@@ -1,0 +1,166 @@
+<%- include('../partials/header') %>
+<% const userGitBaseUrl = typeof user_git_base_url !== 'undefined' ? String(user_git_base_url || '').replace(/\/+$/, '') : ''; %>
+
+<h1>Git Repos</h1>
+<p class="muted">Workship 可使用的 Git repositories。Worker VM 從這些 repos clone / push,不接觸 GitHub credential。</p>
+
+<h2>新增 Git Repo</h2>
+<p class="muted">選擇一種方式把 repo 加進 Workship。</p>
+
+<section class="repo-import-grid">
+  <article class="card">
+    <div class="card-head">
+      <h3 class="card-title">從 Git URL clone <span class="label-tag">remote</span></h3>
+    </div>
+    <div class="card-body">
+      <p class="muted">適合 GitHub、GitLab、SSH URL,或 Workship server 可直接讀取的 Git remote。</p>
+      <form data-csrf="_csrf" method="POST" action="/repos">
+        <%- include('../partials/csrf') %>
+        <label>Repo 名稱 <input name="name" required pattern="[A-Za-z0-9._-]+"></label>
+        <label>Git URL <input name="github_url" required placeholder="git@github.com:owner/repo.git"></label>
+        <label>預設 branch <input name="default_branch" value="main"></label>
+        <fieldset class="fieldset-soft">
+          <legend>Required siblings<span class="muted">(當此 repo 為 primary 時,以下 repos 必須出現在 resources)</span></legend>
+          <% if (rows.length === 0) { %>
+            <p class="muted">尚無其他 Git repo 可勾選。</p>
+          <% } else { %>
+            <div class="form-row">
+              <% rows.forEach(m => { %>
+                <label class="label-normal">
+                  <input type="checkbox" name="required_siblings" value="<%= m.name %>">
+                  <%= m.name %>
+                </label>
+              <% }) %>
+            </div>
+          <% } %>
+        </fieldset>
+        <label>GitHub PAT(可選;HTTPS private repo 才需要,僅此次使用)
+          <input type="password" name="pat" placeholder="ghp_...">
+        </label>
+        <button type="submit" class="button">Clone Git repo</button>
+      </form>
+    </div>
+  </article>
+
+  <article class="card">
+    <div class="card-head">
+      <h3 class="card-title">從本機 Git 匯入 <span class="label-tag">docker</span></h3>
+    </div>
+    <div class="card-body">
+      <p class="muted">適合 Docker 使用者。先建立空 Git repo,建立後再依頁面顯示的指令從本機上傳。</p>
+      <form data-csrf="_csrf" method="POST" action="/repos/empty">
+        <%- include('../partials/csrf') %>
+        <label>Repo 名稱 <input name="name" required pattern="[A-Za-z0-9._-]+"></label>
+        <label>預設 branch <input name="default_branch" value="main"></label>
+        <fieldset class="fieldset-soft">
+          <legend>Required siblings<span class="muted">(當此 repo 為 primary 時,以下 repos 必須出現在 resources)</span></legend>
+          <% if (rows.length === 0) { %>
+            <p class="muted">尚無其他 Git repo 可勾選。</p>
+          <% } else { %>
+            <div class="form-row">
+              <% rows.forEach(m => { %>
+                <label class="label-normal">
+                  <input type="checkbox" name="required_siblings" value="<%= m.name %>">
+                  <%= m.name %>
+                </label>
+              <% }) %>
+            </div>
+          <% } %>
+        </fieldset>
+        <button type="submit" class="button">建立空 Git repo</button>
+      </form>
+    </div>
+  </article>
+</section>
+
+<h3>已登錄</h3>
+<% if (rows.length === 0) { %>
+  <p class="muted">尚無 Git repos。</p>
+<% } else { %>
+  <table>
+    <thead><tr><th>名稱</th><th>Git URL</th><th>Default branch</th><th>Required siblings</th><th>上次 fetch</th><th></th></tr></thead>
+    <tbody>
+      <% rows.forEach(m => { %>
+        <tr>
+          <td><%= m.name %></td>
+          <td>
+            <code><%= m.github_url %></code>
+            <% if (userGitBaseUrl) { %>
+              <div class="mt-tight">
+                <span class="muted">首次上傳(Docker local 預設免帳號密碼):</span>
+                <pre class="repo-push-command"><code>git remote add workship <%= userGitBaseUrl %>/<%= m.name %>.git
+git push workship <%= m.default_branch %></code></pre>
+                <span class="muted">之後同步:</span>
+                <pre class="repo-push-command"><code>git pull --ff-only workship <%= m.default_branch %>
+git push workship <%= m.default_branch %></code></pre>
+                <span class="muted">這個 remote 只綁定本機 localhost,適合在你的 Git 資料夾直接同步 Workship Git Repo。</span>
+              </div>
+            <% } %>
+          </td>
+          <td><%= m.default_branch %></td>
+          <td>
+            <form data-csrf="_csrf" method="POST" action="/repos/<%= m.name %>/required-siblings">
+              <%- include('../partials/csrf') %>
+              <% const others = rows.filter(x => x.name !== m.name); %>
+              <% if (others.length === 0) { %>
+                <span class="muted">(無其他 Git repo)</span>
+              <% } else { %>
+                <div class="form-row-tight form-help">
+                  <% others.forEach(o => { %>
+                    <label class="label-normal label-nowrap">
+                      <input type="checkbox" name="required_siblings" value="<%= o.name %>"
+                        <%= m.required_siblings.includes(o.name) ? 'checked' : '' %>>
+                      <%= o.name %>
+                    </label>
+                  <% }) %>
+                </div>
+                <button>儲存</button>
+              <% } %>
+            </form>
+          </td>
+          <td><%= m.last_fetched_at ? formatTime(m.last_fetched_at) : '從未' %></td>
+          <td>
+            <form data-csrf="_csrf" method="POST" action="/repos/<%= m.name %>/fetch" class="form-inline">
+              <%- include('../partials/csrf') %>
+              <input type="password" name="pat" placeholder="PAT(可選)" class="input-pat">
+              <button>Fetch</button>
+            </form>
+            <form data-csrf="_csrf" method="POST" action="/repos/<%= m.name %>/delete" class="form-inline"
+                  onsubmit="return confirm('移除 Git repo「<%= m.name %>」?')">
+              <%- include('../partials/csrf') %>
+              <button>移除</button>
+            </form>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<style>
+  .repo-import-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin: 14px 0 28px;
+  }
+  .repo-import-grid form {
+    display: grid;
+    gap: 10px;
+  }
+  .repo-import-grid pre,
+  .repo-push-command {
+    overflow: auto;
+    margin: 8px 0 14px;
+  }
+  .repo-push-command {
+    margin-bottom: 0;
+  }
+  @media (max-width: 900px) {
+    .repo-import-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+
+<%- include('../partials/footer') %>

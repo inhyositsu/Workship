@@ -1,0 +1,196 @@
+<%- include('../partials/header') %>
+
+<% const mainAgentReadiness = setupState.main_agent_readiness || {}; %>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Start Main Agent</h1>
+    <p class="page-subtitle">選擇可用 backend，建立一個 browser-first Main Agent session。</p>
+  </div>
+  <div class="row gap-tight wrap">
+    <a class="btn btn-ghost" href="/main-agent">回 Main Agent</a>
+    <a class="btn" href="/live-agents">Legacy Live Agents</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-body">
+    <div class="setup-summary">
+      <div>
+        <span class="muted">Selected runtime</span>
+        <div><%= runtime.label %></div>
+      </div>
+      <div>
+        <span class="muted">Main Agent support</span>
+        <div><%= launchGate.runtimeSupports ? 'enabled' : 'disabled' %></div>
+      </div>
+      <div>
+        <span class="muted">Available backends</span>
+        <div><%= backends.filter((backend) => backend.available).length %></div>
+      </div>
+      <div>
+        <span class="muted">Total runtimes</span>
+        <div><%= runtimes.length %></div>
+      </div>
+    </div>
+    <% if (launchGate.blockedReason) { %>
+      <p class="text-fail mt-2"><%= launchGate.blockedReason %></p>
+      <div class="muted mt-2">
+        <% if (launchGate.blockedHref) { %>
+          <a href="<%= launchGate.blockedHref %>"><%= launchGate.blockedLabel %></a>
+        <% } %>
+        <% if (mainAgentReadiness.primary_href === '/credential-enrollments') { %>
+          <% if (launchGate.blockedHref) { %> · <% } %>
+          <a href="/credential-enrollments">Open credential enrollments</a>
+          · <a href="/credentials">Claude slots</a>
+          · <a href="/codex-credentials">Codex slots</a>
+        <% } else if (mainAgentReadiness.primary_href === '/settings') { %>
+          <% if (launchGate.blockedHref) { %> · <% } %>
+          <a href="/settings">Review runtime settings</a>
+        <% } else if (mainAgentReadiness.primary_href === '/setup') { %>
+          <% if (launchGate.blockedHref) { %> · <% } %>
+          <a href="/setup">Open setup</a>
+        <% } %>
+      </div>
+    <% } else { %>
+      <p class="muted mt-2"><%= mainAgentReadiness.reason %></p>
+    <% } %>
+  </div>
+</section>
+
+<section class="card-grid mt-2">
+  <article class="card">
+    <div class="card-head">
+      <h3 class="card-title">Runtime choices</h3>
+    </div>
+    <div class="card-body">
+      <ul class="check-list">
+        <% runtimes.forEach((item) => { %>
+          <li class="check-item check-<%= item.supportsMainAgent ? 'ok' : 'warn' %> <%= item.selected ? 'active' : '' %>">
+            <div class="check-title">
+              <strong><%= item.label %></strong>
+              <span class="label-tag"><%= item.selected ? 'selected' : item.supportsMainAgent ? 'main-agent' : 'legacy' %></span>
+            </div>
+            <div class="muted">
+              <%= item.id %>
+              <% if (!item.supportsMainAgent) { %>
+                · selected runtime cannot open Main Agent sessions
+              <% } %>
+            </div>
+          </li>
+        <% }) %>
+      </ul>
+    </div>
+  </article>
+
+  <article class="card">
+    <div class="card-head">
+      <h3 class="card-title">Backend slots</h3>
+    </div>
+    <div class="card-body">
+      <ul class="check-list">
+        <% backends.forEach((backend) => { %>
+          <li class="check-item check-<%= backend.available ? 'ok' : 'fail' %> <%= backend.selected ? 'active' : '' %>">
+            <div class="check-title">
+              <strong><%= backend.label %></strong>
+              <span class="label-tag"><%= backend.id %></span>
+            </div>
+            <div class="muted">
+              idle slots: <%= backend.idle %>
+              <% if (!backend.available) { %>
+                · <%= backend.disabledReason %>
+              <% } %>
+            </div>
+          </li>
+        <% }) %>
+      </ul>
+    </div>
+  </article>
+</section>
+
+<section class="card mt-2">
+  <div class="card-head">
+    <h3 class="card-title">Create session</h3>
+  </div>
+  <div class="card-body">
+    <% if (error) { %>
+      <section class="card card-error mb-2">
+        <div class="card-body">
+          <strong>無法建立 Main Agent</strong>
+          <div class="mt-tight"><%= error %></div>
+        </div>
+      </section>
+    <% } %>
+
+    <form data-csrf="_csrf" method="POST" action="/main-agent">
+      <%- include('../partials/csrf') %>
+      <label>標題
+        <input name="title" required value="Main Agent Session" class="input">
+      </label>
+
+      <label>Backend
+        <select name="backend" class="select">
+          <% if (backends.length === 0) { %>
+            <option value="">（尚未有可用 backend）</option>
+          <% } else { %>
+            <% backends.forEach((backend) => { %>
+              <option value="<%= backend.id %>" <%= backend.selected ? 'selected' : '' %> <%= backend.available ? '' : 'disabled' %>>
+                <%= backend.label %>（<%= backend.id %>）· idle <%= backend.idle %>
+              </option>
+            <% }) %>
+          <% } %>
+        </select>
+      </label>
+
+      <div class="row gap-tight wrap">
+        <%- include('../partials/ui/button', {
+          intent: 'primary',
+          label: launchGate.canCreate ? '建立並啟動' : (launchGate.blockedLabel || '建立並啟動'),
+          type: 'submit',
+          disabled: !launchGate.canCreate,
+        }) %>
+        <a class="btn" href="/main-agent">回 Main Agent</a>
+      </div>
+    </form>
+
+    <% if (!launchGate.canCreate) { %>
+      <p class="muted mt-2">Resolve the setup, runtime, or credential-slot issue before creating a session.</p>
+    <% } %>
+  </div>
+</section>
+
+<style>
+  .setup-summary {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  }
+  .setup-summary > div {
+    padding: 12px 14px;
+    border: 1px solid var(--border-color, rgba(255,255,255,.08));
+    border-radius: 12px;
+    background: rgba(255,255,255,.02);
+  }
+  .check-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 12px;
+  }
+  .check-item {
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border-color, rgba(255,255,255,.08));
+    background: rgba(255,255,255,.02);
+  }
+  .check-title {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+</style>
+
+<%- include('../partials/footer') %>

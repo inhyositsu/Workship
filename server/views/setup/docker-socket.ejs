@@ -1,0 +1,184 @@
+<%- include('../partials/header') %>
+
+<% const isEn = lang === 'en'; %>
+<%
+  const tx = (zh, en) => isEn ? en : zh;
+  const setupHref = `/setup?lang=${lang}${debug ? '&debug=1' : ''}`;
+  const switchHref = `/setup/docker-socket?lang=${isEn ? 'zh-TW' : 'en'}${debug ? '&debug=1' : ''}`;
+%>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title"><%= tx('確認 Docker socket 信任', 'Docker socket trust') %></h1>
+    <p class="page-subtitle">
+      <%= tx(
+        'Docker runtime 需要 Workship web container 存取 host Docker socket，才能建立與管理 worker containers。',
+        'Docker runtime needs host Docker socket access so Workship can create and manage worker containers.'
+      ) %>
+    </p>
+  </div>
+  <div class="row gap-tight wrap">
+    <a class="btn btn-ghost" href="<%= switchHref %>"><%= tx('English', '繁體中文') %></a>
+    <a class="btn btn-ghost" href="<%= setupHref %>"><%= tx('返回 setup', 'Back to setup') %></a>
+  </div>
+</div>
+
+<% if (error) { %>
+  <section class="card card-error">
+    <div class="card-body">
+      <strong><%= tx('無法確認', 'Confirmation required') %></strong>
+      <div class="mt-tight"><%= error %></div>
+    </div>
+  </section>
+<% } %>
+
+<section class="card">
+  <div class="card-head">
+    <h3 class="card-title"><%= tx('權限內容', 'Permission boundary') %></h3>
+    <span class="label-tag label-danger"><%= tx('重要', 'Important') %></span>
+  </div>
+  <div class="card-body">
+    <ul class="trust-list">
+      <li>
+        <strong><%= tx('這等同允許 Workship 控制本機 Docker。', 'It allows Workship to control Docker on this host.') %></strong>
+      </li>
+      <li>
+        <strong><%= tx('Workship 會用它建立、啟動、停止與移除 worker containers。', 'Workship uses it to create, start, stop, and remove worker containers.') %></strong>
+      </li>
+      <li>
+        <strong><%= tx('實際用途包含派工 worker、planner task、登入憑證匯入終端機。', 'It is used for task workers, planner tasks, and credential enrollment terminals.') %></strong>
+      </li>
+      <li>
+        <strong><%= tx('登入憑證匯入 container 會啟動互動式終端；Codex 使用 device auth，不需要 localhost callback 或 port forwarding。', 'Credential enrollment containers start an interactive terminal; Codex uses device auth and does not require localhost callbacks or port forwarding.') %></strong>
+      </li>
+      <li>
+        <strong><%= tx('Workship 會用 Docker labels 標記自己建立的 containers。', 'Workship labels its containers with Docker metadata.') %></strong>
+        <span><code>workship.runtime=docker</code>, <code>workship.task_id</code>, <code>workship.session_id</code></span>
+      </li>
+      <li>
+        <strong><%= tx('這不是 sandbox；它只是記錄你接受這個信任邊界。', 'This is not a sandbox; it records that you accept this trust boundary.') %></strong>
+      </li>
+      <li>
+        <strong><%= tx('只在你信任這台機器與目前 Workship 程式碼時確認。', 'Confirm only when you trust this machine and the current Workship code.') %></strong>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<section class="card mt-2">
+  <div class="card-head">
+    <h3 class="card-title"><%= tx('程式碼位置', 'Code locations') %></h3>
+  </div>
+  <div class="card-body">
+    <ul class="trust-list">
+      <li>
+        <strong><code>server/worker_runtimes/docker.js</code></strong>
+        <span>
+          <%= tx(
+            'Docker runtime adapter。這裡集中執行 docker run、docker exec、docker cp、docker start、docker stop、docker rm -f。',
+            'Docker runtime adapter. This is where docker run, docker exec, docker cp, docker start, docker stop, and docker rm -f are executed.'
+          ) %>
+        </span>
+      </li>
+      <li>
+        <strong><code>server/worker_runtimes/index.js</code></strong>
+        <span><%= tx('Runtime registry。這裡決定目前選到的是 Docker、PVE 或其他 runtime adapter。', 'Runtime registry. This chooses Docker, PVE, or another runtime adapter.') %></span>
+      </li>
+      <li>
+        <strong><code>server/routes/setup.js</code> <%= tx('與', 'and') %> <code>server/views/setup/docker-socket.ejs</code></strong>
+        <span>
+          <%= tx(
+            '這個確認頁與同意紀錄寫入位置。它只寫入 setup_docker_socket_ack_at，不會改 Docker 權限本身。',
+            'This confirmation page and acknowledgement write path. It only writes setup_docker_socket_ack_at; it does not change Docker permissions.'
+          ) %>
+        </span>
+      </li>
+      <li>
+        <strong><code>docker-compose.yml</code></strong>
+        <span>
+          <%= tx(
+            'Compose 部署中 Docker socket mount 的宣告位置；使用者可以在這裡確認 web container 是否掛載 /var/run/docker.sock。',
+            'The Docker socket mount declaration for Compose deployments. You can verify whether the web container mounts /var/run/docker.sock here.'
+          ) %>
+        </span>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<section class="card mt-2">
+  <div class="card-head">
+    <h3 class="card-title"><%= tx('如何驗證', 'How to verify') %></h3>
+  </div>
+  <div class="card-body">
+    <ul class="trust-list">
+      <li>
+        <strong><%= tx('查看 Workship 建立的 containers。', 'List containers created by Workship.') %></strong>
+        <span><code>docker ps -a --filter label=workship.runtime=docker</code></span>
+      </li>
+      <li>
+        <strong><%= tx('檢查某個 container 的 Workship labels。', 'Inspect the Workship labels on a container.') %></strong>
+        <span><code>docker inspect &lt;container&gt; --format '{{json .Config.Labels}}'</code></span>
+      </li>
+      <li>
+        <strong><%= tx('確認 Workship web container 是否掛載 Docker socket。', 'Verify whether the Workship web container mounts the Docker socket.') %></strong>
+        <span><code>docker inspect &lt;workship-web-container&gt; --format '{{json .Mounts}}'</code></span>
+      </li>
+      <li>
+        <strong><%= tx('不想授權時，可以回上一頁或停止 Compose。', 'If you do not want to grant this, go back or stop Compose.') %></strong>
+        <span><code>docker compose down</code></span>
+      </li>
+    </ul>
+
+    <form data-csrf="_csrf" method="POST" action="/setup/docker-socket/confirm" class="mt-2">
+      <%- include('../partials/csrf') %>
+      <% if (debug) { %><input type="hidden" name="debug" value="1"><% } %>
+      <label class="trust-check">
+        <input type="checkbox" name="docker_socket_trust" value="yes" required>
+        <span>
+          <%= tx(
+            '我了解 Docker socket 權限邊界，並同意讓 Workship 使用它管理 worker containers。',
+            'I understand the Docker socket permission boundary and allow Workship to use it for worker containers.'
+          ) %>
+        </span>
+      </label>
+      <div class="row gap-tight wrap mt-2">
+        <button type="submit" class="btn btn-primary"><%= tx('同意並確認', 'Agree and confirm') %></button>
+        <a class="btn btn-ghost" href="<%= setupHref %>"><%= tx('取消', 'Cancel') %></a>
+      </div>
+    </form>
+  </div>
+</section>
+
+<style>
+  .label-danger {
+    color: #ffd4d4;
+    border-color: rgba(248, 113, 113, .45);
+    background: rgba(248, 113, 113, .16);
+  }
+  .trust-list {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding-left: 20px;
+  }
+  .trust-list li span {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+  }
+  .trust-check {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 14px;
+    border: 1px solid rgba(248, 113, 113, .35);
+    border-radius: 12px;
+    background: rgba(248, 113, 113, .08);
+  }
+  .trust-check input {
+    margin-top: 3px;
+  }
+</style>
+
+<%- include('../partials/footer') %>

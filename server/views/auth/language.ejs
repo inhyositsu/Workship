@@ -1,0 +1,16 @@
+<%- include('../partials/header') %>
+
+<section class="auth-panel">
+  <h1>Choose language</h1>
+  <p class="muted">Select the language to use before creating the first Workship admin account.</p>
+  <p class="muted">請先選擇介面語言，接著再建立第一個 Workship 管理員帳號。</p>
+  <% if (error) { %><p class="auth-error"><%= error %></p><% } %>
+  <form data-csrf="_csrf" method="POST" action="/login/language" class="auth-form">
+    <%- include('../partials/csrf') %>
+    <input type="hidden" name="next" value="<%= next %>">
+    <button type="submit" name="lang" value="en">English</button>
+    <button type="submit" name="lang" value="zh-TW">繁體中文</button>
+  </form>
+</section>
+
+<%- include('../partials/footer') %>

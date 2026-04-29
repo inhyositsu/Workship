@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSHIP_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SRC_DIR="$WORKSHIP_ROOT/operator-skills/workship"
+OPENCODE_CONFIG_DIR="${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}"
+DEST_DIR="$OPENCODE_CONFIG_DIR/skills"
+BIN_DIR="${WORKSHIP_SKILL_BIN_DIR:-$HOME/.local/bin}"
+
+skills=(workship-dispatch workship-pipeline workship-planner)
+
+if [[ ! -d "$SRC_DIR" ]]; then
+  echo "error: bundled Workship operator skills not found: $SRC_DIR" >&2
+  exit 1
+fi
+
+mkdir -p "$DEST_DIR"
+
+for skill in "${skills[@]}"; do
+  src="$SRC_DIR/$skill"
+  dest="$DEST_DIR/$skill"
+  if [[ ! -f "$src/SKILL.md" ]]; then
+    echo "error: missing skill source: $src/SKILL.md" >&2
+    exit 1
+  fi
+  rm -rf "$dest"
+  cp -R "$src" "$dest"
+  if [[ -d "$dest/scripts" ]]; then
+    chmod +x "$dest"/scripts/* 2>/dev/null || true
+  fi
+  echo "installed $skill -> $dest"
+done
+
+mkdir -p "$BIN_DIR"
+ln -sf "$WORKSHIP_ROOT/scripts/workship-admin-api" "$BIN_DIR/workship-admin-api"
+ln -sf "$WORKSHIP_ROOT/scripts/workship-mcp-server" "$BIN_DIR/workship-mcp-server"
+
+cat <<EOF
+
+Workship operator skills installed for OpenCode.
+
+Make sure this directory is on PATH:
+  $BIN_DIR
+
+Required operator environment:
+  export WORKSHIP_URL=http://localhost:3000
+  export WORKSHIP_ADMIN_TOKEN=<admin token>
+
+MCP server command:
+  workship-mcp-server
+
+Restart OpenCode after installing skills.
+EOF

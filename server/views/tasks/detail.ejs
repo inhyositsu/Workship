@@ -1,0 +1,640 @@
+<%- include('../partials/header') %>
+
+<%
+const primaryPr = prs && prs.length > 0 ? prs[0] : null;
+const activeTab = plan_html ? 'plan' : 'summary';
+const repoNames = prs && prs.length > 0 ? prs.map((p) => p.repo).join(', ') : '尚無 repo';
+const branchNames = prs && prs.length > 0 ? prs.map((p) => p.feature_branch).filter(Boolean).join(', ') : '尚無 branch';
+const commitCount = prs ? prs.reduce((sum, p) => sum + (Number(p.commits) || 0), 0) : 0;
+const reviseRequests = typeof revisions !== 'undefined' ? revisions : [];
+const diffStats = (prs || []).map((p) => p.diffstat || '').join('\n');
+const filesChangedMatch = diffStats.match(/(\d+)\s+files?\s+changed/);
+const filesChanged = filesChangedMatch ? filesChangedMatch[1] : null;
+const agentRuntime = t.agent_runtime_reported_at ? {
+  backend: t.agent_backend_reported || t.worker_backend || null,
+  execution: t.agent_execution || null,
+  model: t.agent_model || null,
+  effort: t.agent_effort || null,
+  reported_at: t.agent_runtime_reported_at,
+} : null;
+const agentRuntimeText = agentRuntime
+  ? [agentRuntime.backend, agentRuntime.execution, agentRuntime.model, agentRuntime.effort]
+    .filter(Boolean)
+    .join(' · ')
+  : '等待 runtime';
+const hasLiveTerminal = t.vm_id && ["running","coding","reviewing","dispatching","manual-ready","publishing","review-failed"].includes(t.status) && !isPlanner && ptyTicket;
+const canReviseImplementer = !isPlanner && ['waiting-review','waiting-to-publish','publish-failed','done'].includes(t.status);
+const timelineEvents = (events || []).map((e) => ({
+  status: ['failed', 'review-failed', 'publish-failed', 'dependency-failed'].includes(t.status) ? 'fail'
+    : ['done', 'waiting-review', 'waiting-to-publish'].includes(t.status) ? 'done'
+    : ['running', 'coding', 'reviewing', 'dispatching', 'publishing'].includes(t.status) ? 'active'
+    : 'neutral',
+  label: e.type,
+  time: formatTime(e.timestamp),
+  detail: e.payload_json || '',
+}));
+%>
+
+<div class="task-workbench">
+  <header class="task-workbench-head">
+    <div class="row gap-tight task-workbench-kicker">
+      <a class="btn btn-sm btn-ghost" href="/tasks">‹ 任務</a>
+      <span class="mono faint text-sm"><%= t.id %></span>
+      <span class="faint">·</span>
+      <%- include('../partials/ui/status', { status: t.status }) %>
+      <span class="badge">iter <%= t.iteration || 1 %></span>
+      <% if (isPlanner) { %>
+        <%- include('../partials/ui/badge', { kind: 'mode', value: 'plan' }) %>
+      <% } else if (t.mode === 'manual') { %>
+        <%- include('../partials/ui/badge', { kind: 'mode', value: 'manual' }) %>
+      <% } else { %>
+        <%- include('../partials/ui/badge', { kind: 'mode', value: 'implement' }) %>
+      <% } %>
+      <span class="badge"><%= t.role || 'default' %></span>
+    </div>
+
+    <div class="task-workbench-title-row">
+      <div class="task-workbench-title">
+        <h1 class="page-title task-detail-title"><%= t.title %></h1>
+        <p class="page-subtitle">
+          <span class="mono"><%= t.worker_backend || '等待 backend' %></span>
+          <span class="faint"> · </span>
+          建立於 <span class="mono"><%= formatTime(t.created_at) %></span>
+        </p>
+        <p class="page-subtitle">
+          <span class="mono"><%= agentRuntimeText %></span>
+          <% if (agentRuntime) { %>
+            <span class="faint"> · </span>
+            reported <span class="mono"><%= formatTime(agentRuntime.reported_at) %></span>
+          <% } %>
+        </p>
+      </div>
+      <div class="task-workbench-actions">
+        <a class="btn btn-sm" href="/tasks/<%= t.id %>">Refresh</a>
+        <% if (canReviseImplementer) { %>
+          <a class="btn btn-sm" href="#task-revise" data-open-tab="actions">Revise</a>
+        <% } %>
+        <% if (t.status === 'waiting-review') { %>
+          <a class="btn btn-sm" href="#task-fork" data-open-tab="actions">Fork</a>
+        <% } %>
+        <% if (['waiting-review','waiting-to-publish','publish-failed','review-failed','waiting-plan-review'].includes(t.status)) { %>
+          <a class="btn btn-sm btn-danger" href="#task-reject" data-open-tab="actions">Reject</a>
+        <% } %>
+        <% if (t.status === 'waiting-to-publish' || t.status === 'publish-failed') { %>
+          <a class="btn btn-sm btn-primary" href="#task-publish" data-open-tab="actions">Publish <span class="kbd">⌘↵</span></a>
+        <% } %>
+      </div>
+    </div>
+
+    <div class="row gap-tight wrap task-workbench-chips">
+      <span class="chip"><%= branchNames %></span>
+      <% if (primaryPr && primaryPr.pr_url) { %>
+        <a class="chip" href="<%= primaryPr.pr_url %>" target="_blank">PR</a>
+      <% } else if (primaryPr && primaryPr.pr_state) { %>
+        <span class="chip"><%= primaryPr.pr_state %></span>
+      <% } %>
+      <span class="chip"><%= repoNames %></span>
+      <span class="chip"><%= t.vm_id ? `VM ${t.vm_id}` : (t.worker_backend || 'worker pending') %></span>
+      <span class="chip"><%= agentRuntimeText %></span>
+      <span class="chip">
+        <span class="diff-add-count"><%= commitCount %></span>
+        commits<% if (filesChanged) { %> · <%= filesChanged %> files<% } %>
+      </span>
+      <% if (t.parent_task_id) { %><a class="chip" href="/tasks/<%= t.parent_task_id %>">Fork 父任務</a><% } %>
+      <% if (plannerTask) { %><a class="chip" href="/tasks/<%= plannerTask.id %>">Planner <%= plannerTask.id.slice(0,8) %></a><% } %>
+    </div>
+
+    <%- include('../partials/ui/tabs', {
+      active: activeTab,
+      tabs: [
+        { id: 'plan', label: 'Plan' },
+        { id: 'summary', label: 'Summary' },
+        { id: 'monitor', label: 'Monitor' },
+        { id: 'findings', label: 'Findings', count: findings.length },
+        { id: 'diff', label: 'Diff', count: prs.length },
+        { id: 'transcript', label: 'Transcript' },
+        { id: 'history', label: 'History', count: iterations.length + reviseRequests.length },
+        { id: 'actions', label: 'Actions' },
+        { id: 'meta', label: 'Meta' },
+      ],
+    }) %>
+  </header>
+
+  <div class="task-workbench-body">
+    <main class="task-workbench-main">
+      <div class="task-workbench-pane">
+        <%- include('../partials/ui/tab-panel-open', { id: 'plan', active: activeTab }) %>
+          <% if (isPlanner && brief_html) { %>
+            <h3 class="pane-section-title">需求 Brief</h3>
+            <div class="md-content md-surface md-surface-pad"><%- brief_html %></div>
+          <% } %>
+          <% if (plan_html) { %>
+            <h3 class="pane-section-title"><%= isPlanner ? 'PLAN.md' : '計劃內容' %></h3>
+            <div class="md-content md-surface md-surface-pad"><%- plan_html %></div>
+          <% } else { %>
+            <div class="empty">尚無 plan 內容。</div>
+          <% } %>
+        <%- include('../partials/ui/tab-panel-close') %>
+
+        <%- include('../partials/ui/tab-panel-open', { id: 'summary', active: activeTab }) %>
+          <% if (t.summary_md) { %>
+            <div class="md-content md-surface md-surface-pad"><%= t.summary_md %></div>
+          <% } else { %>
+            <div class="empty">Worker 尚未回傳摘要。</div>
+          <% } %>
+
+          <% if (prs.length > 0) { %>
+            <div class="task-repo-list">
+              <% prs.forEach((p) => { %>
+                <article class="result-repo">
+                  <div class="row between between-start">
+                    <div>
+                      <h4 class="result-repo-title"><%= p.repo %></h4>
+                      <p class="muted mono text-sm">
+                        branch <%= p.feature_branch %> · <%= p.commits %> commits · <%= p.pr_state %>
+                      </p>
+                    </div>
+                    <a class="btn btn-sm" href="/tasks/<%= t.id %>/diff/<%= encodeURIComponent(p.repo) %>" target="_blank">完整 diff</a>
+                  </div>
+                  <% if (p.pr_url) { %>
+                    <p class="mt-1"><a href="<%= p.pr_url %>" target="_blank"><%= p.pr_url %></a></p>
+                  <% } %>
+                </article>
+              <% }) %>
+            </div>
+          <% } %>
+
+        <%- include('../partials/ui/tab-panel-close') %>
+
+        <%- include('../partials/ui/tab-panel-open', { id: 'monitor', active: activeTab }) %>
+          <section>
+            <h3 class="pane-section-title">即時終端</h3>
+            <p class="muted">即時雙向 — 打字直接送進 worker 的 agent session;關分頁 tmux 不受影響繼續跑。</p>
+            <% if (hasLiveTerminal) { %>
+              <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+              <div class="terminal-toolbar" aria-label="Terminal width">
+                <button type="button" class="btn btn-sm" data-terminal-width="fit">Fit</button>
+                <button type="button" class="btn btn-sm" data-terminal-width="80">80</button>
+                <button type="button" class="btn btn-sm" data-terminal-width="120">120</button>
+                <button type="button" class="btn btn-sm" data-terminal-width="160">160</button>
+                <button type="button" class="btn btn-sm" data-terminal-width="200">200</button>
+                <button type="button" class="btn btn-sm" data-terminal-width="240">240</button>
+              </div>
+              <div class="terminal-scroll">
+                <div id="terminal" class="terminal-pane"></div>
+              </div>
+              <script src="/static/vendor/xterm/xterm.js"></script>
+              <script src="/static/vendor/xterm/xterm-addon-fit.js"></script>
+              <script src="/static/terminal.js"></script>
+              <script>bootTerminal(<%- JSON.stringify(t.id) %>, <%- JSON.stringify(ptyTicket) %>);</script>
+            <% } else { %>
+              <div class="empty">目前沒有可連線的 Live Terminal。</div>
+            <% } %>
+          </section>
+        <%- include('../partials/ui/tab-panel-close') %>
+
+        <%- include('../partials/ui/tab-panel-open', { id: 'findings', active: activeTab }) %>
+          <% if (findings && findings.length > 0) { %>
+            <div class="finding-list">
+              <% findings.forEach((f) => {
+                const finding = f && typeof f === 'object' && !Array.isArray(f) ? f : {};
+                const severity = String(finding.severity || finding.sev || 'info').toLowerCase();
+                const sevClass = severity.includes('fail') || severity.includes('error') || severity.includes('high') ? 'fail'
+                  : severity.includes('warn') || severity.includes('medium') ? 'warn'
+                  : severity.includes('ok') || severity.includes('pass') ? 'ok'
+                  : 'info';
+                const marker = sevClass === 'warn' ? '!' : sevClass === 'fail' ? 'x' : sevClass === 'ok' ? '✓' : 'i';
+              %>
+                <div class="finding">
+                  <div class="finding-icon finding-sev-<%= sevClass %>"><%= marker %></div>
+                  <div>
+                    <div class="finding-title"><%= finding.body || finding.title || 'Reviewer finding' %></div>
+                    <div class="finding-meta">
+                      <%= finding.repo || 'repo unknown' %>
+                      <% if (severity) { %> · <%= severity %><% } %>
+                    </div>
+                    <% if (finding.path || finding.file) { %>
+                      <div class="finding-loc">
+                        <span class="dim"><%= finding.path || finding.file %></span><% if (finding.line) { %><span class="faint"> :<%= finding.line %></span><% } %>
+                      </div>
+                    <% } %>
+                  </div>
+                </div>
+              <% }) %>
+            </div>
+          <% } else { %>
+            <div class="empty">目前沒有 reviewer findings。</div>
+          <% } %>
+        <%- include('../partials/ui/tab-panel-close') %>
+
+        <%- include('../partials/ui/tab-panel-open', { id: 'diff', active: activeTab }) %>
+          <% if (prs.length === 0) { %>
+            <div class="empty">Worker 尚未 push 任何 branch。</div>
+          <% } else { %>
+            <% prs.forEach((p) => { %>
+              <section class="diff-file">
+                <div class="diff-file-head">
+                  <span class="diff-file-name"><%= p.repo %></span>
+                  <span class="badge"><%= p.commits %> commits</span>
+                  <span class="spacer"></span>
+                  <a class="btn btn-sm" href="/tasks/<%= t.id %>/diff/<%= encodeURIComponent(p.repo) %>" target="_blank">Open raw</a>
+                </div>
+                <% if (p.diffstat) { %>
+                  <pre class="term term--short"><%= p.diffstat %></pre>
+                <% } %>
+                <% if (p.diff) { %>
+                  <pre class="term task-diff-pre"><%= p.diff %></pre>
+                <% } %>
+                <% if (p.log) { %>
+                  <details class="details-box">
+                    <summary class="summary-click">Commit log</summary>
+                    <pre class="term term--short"><%= p.log %></pre>
+                  </details>
+                <% } %>
+              </section>
+            <% }) %>
+          <% } %>
+        <%- include('../partials/ui/tab-panel-close') %>
+
+        <%- include('../partials/ui/tab-panel-open', { id: 'transcript', active: activeTab }) %>
+          <% if (t.reviewer_transcript_md) { %>
+            <div class="md-content md-surface md-surface-pad scroll-tall"><%- reviewer_html %></div>
+          <% } else if (['waiting-to-publish','waiting-review','publish-failed','review-failed'].includes(t.status)) { %>
+            <p class="callout-fail">
+              此任務缺 Reviewer 全文。發布前請自行核對 diff。
+            </p>
+          <% } else { %>
+            <div class="empty">尚無 reviewer transcript。</div>
+          <% } %>
+          <% if (hasLog) { %>
+            <p class="mt-2"><a class="btn btn-sm" href="/tasks/<%= t.id %>/log" target="_blank">查看 task log</a></p>
+          <% } %>
+        <%- include('../partials/ui/tab-panel-close') %>
+
+        <%- include('../partials/ui/tab-panel-open', { id: 'history', active: activeTab }) %>
+          <% if (reviseRequests.length > 0) { %>
+            <section class="panel-box">
+              <h3 class="pane-section-title">Revise requests</h3>
+              <div class="stack gap-2">
+                <% reviseRequests.forEach((rev) => { %>
+                  <details class="details-box" open>
+                    <summary>
+                      <strong>Revise → 第 <%= rev.iteration %> 輪</strong>
+                      <small class="muted"> · 送出於 <%= formatTime(rev.created_at) %></small>
+                    </summary>
+                    <% if (rev.feedback_html) { %>
+                      <div class="md-content md-surface md-surface-pad scroll-mid mt-2"><%- rev.feedback_html %></div>
+                    <% } else { %>
+                      <div class="empty mt-2">沒有 revise 內容。</div>
+                    <% } %>
+                  </details>
+                <% }) %>
+              </div>
+            </section>
+          <% } %>
+          <% if (iterations && iterations.length > 0) { %>
+            <div class="stack gap-2">
+              <% iterations.forEach((it) => { %>
+                <details class="details-box" <%= it.iteration === (t.iteration || 1) ? 'open' : '' %>>
+                  <summary>
+                    <strong>第 <%= it.iteration %> 輪</strong>
+                    <small class="muted">
+                      · 完成於 <%= formatTime(it.completed_at) %>
+                      · <%= it.findings.length %> findings
+                      · <%= it.prs.length %> branches
+                    </small>
+                  </summary>
+                  <div class="mt-2 stack gap-2">
+                    <% it.tiers.forEach((tier) => { if (!tier.present) return; %>
+                      <section class="panel-box">
+                        <div class="row between between-start">
+                          <h5 class="pane-section-title"><%= tier.label %></h5>
+                          <% if (tier.fallback) { %>
+                            <span class="badge">舊資料：僅保存 worker summary</span>
+                          <% } %>
+                        </div>
+                        <% if (tier.id === 'findings') { %>
+                          <% if (tier.findings.length > 0) { %>
+                            <div class="finding-list">
+                              <% tier.findings.forEach((f) => {
+                                const finding = f && typeof f === 'object' && !Array.isArray(f) ? f : {};
+                                const severity = String(finding.severity || finding.sev || 'info').toLowerCase();
+                                const sevClass = severity.includes('fail') || severity.includes('error') || severity.includes('high') ? 'fail'
+                                  : severity.includes('warn') || severity.includes('medium') ? 'warn'
+                                  : severity.includes('ok') || severity.includes('pass') ? 'ok'
+                                  : 'info';
+                                const marker = sevClass === 'warn' ? '!' : sevClass === 'fail' ? 'x' : sevClass === 'ok' ? '✓' : 'i';
+                              %>
+                                <div class="finding">
+                                  <div class="finding-icon finding-sev-<%= sevClass %>"><%= marker %></div>
+                                  <div>
+                                    <div class="finding-title"><%= finding.body || finding.title || 'Reviewer finding' %></div>
+                                    <div class="finding-meta">
+                                      <%= finding.repo || 'repo unknown' %>
+                                      <% if (severity) { %> · <%= severity %><% } %>
+                                    </div>
+                                    <% if (finding.path || finding.file) { %>
+                                      <div class="finding-loc">
+                                        <span class="dim"><%= finding.path || finding.file %></span><% if (finding.line) { %><span class="faint"> :<%= finding.line %></span><% } %>
+                                      </div>
+                                    <% } %>
+                                  </div>
+                                </div>
+                              <% }) %>
+                            </div>
+                          <% } else { %>
+                            <div class="empty">沒有 findings。</div>
+                          <% } %>
+                        <% } else if (tier.id === 'branches') { %>
+                          <% if (tier.prs.length > 0) { %>
+                            <div class="task-repo-list">
+                              <% tier.prs.forEach((p) => {
+                                const pr = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+                              %>
+                                <article class="result-repo">
+                                  <div class="row between between-start">
+                                    <div>
+                                      <h4 class="result-repo-title"><%= pr.repo || 'repo unknown' %></h4>
+                                      <p class="muted mono text-sm">
+                                        branch <%= pr.feature_branch || '-' %> · <%= pr.commits || 0 %> commits · <%= pr.pr_state || 'unknown' %>
+                                      </p>
+                                    </div>
+                                    <% if (pr.pr_url) { %>
+                                      <a class="btn btn-sm" href="<%= pr.pr_url %>" target="_blank">PR</a>
+                                    <% } %>
+                                  </div>
+                                  <% if (pr.pr_url) { %>
+                                    <p class="mt-1"><a href="<%= pr.pr_url %>" target="_blank"><%= pr.pr_url %></a></p>
+                                  <% } %>
+                                </article>
+                              <% }) %>
+                            </div>
+                          <% } else { %>
+                            <div class="empty">沒有 branches / PR snapshot。</div>
+                          <% } %>
+                        <% } else { %>
+                          <% if (tier.html) { %>
+                            <div class="md-content md-surface md-surface-pad scroll-mid"><%- tier.html %></div>
+                          <% } else { %>
+                            <div class="empty">沒有 <%= tier.label %> 記錄。</div>
+                          <% } %>
+                        <% } %>
+                      </section>
+                    <% }) %>
+                  </div>
+                </details>
+              <% }) %>
+            </div>
+          <% } else if (reviseRequests.length === 0) { %>
+            <div class="empty">尚無歷史記錄。</div>
+          <% } %>
+        <%- include('../partials/ui/tab-panel-close') %>
+
+        <%- include('../partials/ui/tab-panel-open', { id: 'actions', active: activeTab }) %>
+          <div class="task-action-stack">
+            <% if (t.status === 'draft') { %>
+              <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/submit" class="panel-box">
+                <%- include('../partials/csrf') %>
+                <button class="btn btn-primary">送出並派工</button>
+              </form>
+            <% } %>
+            <% if (t.status === 'queued') { %>
+              <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/cancel" class="panel-box">
+                <%- include('../partials/csrf') %>
+                <button class="btn">取消</button>
+              </form>
+            <% } %>
+            <% if (['running','coding','reviewing'].includes(t.status)) { %>
+              <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/abort" class="panel-box">
+                <%- include('../partials/csrf') %>
+                <button class="btn btn-danger">中止</button>
+              </form>
+            <% } %>
+            <% if (t.status === 'review-failed') { %>
+              <section class="panel-box">
+                <p class="muted">Reviewer 失敗,CT 仍保留(<code><%= t.vm_id %></code>)。可先看即時終端 / tmux log,再決定是否銷毀。</p>
+                <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/discard-ct"
+                      onsubmit="return confirm('確定銷毀這個 reviewer-failed CT? task 會轉為 failed。');">
+                  <%- include('../partials/csrf') %>
+                  <button class="btn btn-danger">銷毀 CT → failed</button>
+                </form>
+              </section>
+            <% } %>
+            <% if (t.status === 'waiting-to-publish' || t.status === 'publish-failed') { %>
+              <form id="task-publish" data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/publish" class="panel-box form-row">
+                <%- include('../partials/csrf') %>
+                <label class="label-nowrap">GitHub PAT</label>
+                <% if (patCacheSec > 0) { %>
+                  <input class="input input-pat" type="password" name="pat" placeholder="cache <%= patCacheSec %>s">
+                <% } else { %>
+                  <input class="input input-pat" type="password" name="pat" placeholder="ghp_..." required>
+                <% } %>
+                <button class="btn btn-primary">發布到 GitHub</button>
+              </form>
+            <% } %>
+            <% if (t.mode === 'manual' && t.status === 'manual-ready') { %>
+              <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/finish-manual" class="panel-box"
+                    onsubmit="return confirm('將此 Manual VM task 標記為 done 並銷毀 VM?');">
+                <%- include('../partials/csrf') %>
+                <p class="muted">Manual VM 由使用者在 Monitor 裡操作。完成後可手動結束 task。</p>
+                <button type="submit" class="btn btn-primary">Finish manual task</button>
+              </form>
+            <% } %>
+            <% if (t.status === 'publishing') { %>
+              <p class="muted">發布中…(頁面會自動重新整理看進度)</p>
+              <meta http-equiv="refresh" content="5">
+            <% } %>
+            <% if (t.error) { %>
+              <p class="text-fail"><strong>錯誤:</strong> <code><%= t.error %></code></p>
+            <% } %>
+            <% if (typeof failure !== 'undefined' && failure && failure.code) { %>
+              <section class="failure-classification panel-fail">
+                <h4>失敗分類</h4>
+                <p>
+                  <span class="badge"><%= failure.code %></span>
+                  <strong><%= failure.label %></strong>
+                  <% if (failure.severity) { %><span class="muted">· <%= failure.severity %></span><% } %>
+                </p>
+                <% if (failure.advice && failure.advice.length > 0) { %>
+                  <ul>
+                    <% failure.advice.forEach((item) => { %><li><%= item %></li><% }) %>
+                  </ul>
+                <% } %>
+              </section>
+            <% } %>
+            <% if (t.status === 'waiting-plan-review') { %>
+              <section class="panel-box">
+                <p class="muted">Planner 已回傳 PLAN.md。可直接編輯後核准產生實作任務;或用 feedback 讓 Planner 重寫;或拒絕。</p>
+                <form data-csrf="_csrf" id="approve-form" method="POST" action="/tasks/<%= t.id %>/approve-plan">
+                  <%- include('../partials/csrf') %>
+                  <label>PLAN.md(可編輯)</label>
+                  <textarea name="plan_md" rows="24" required class="textarea textarea-plan"><%= t.plan_md %></textarea>
+                  <label class="mt-1">實作任務相依 Task IDs（每列一個）</label>
+                  <textarea name="depends_on" rows="5" class="textarea"
+                    placeholder="留空代表不設定相依。預設帶入 Planner task 的相依條件。"><%= typeof dependencyIdsText !== 'undefined' ? dependencyIdsText : '' %></textarea>
+                  <button class="btn btn-primary mt-1">核准並派實作任務</button>
+                </form>
+                <details id="revise-box" class="details-box">
+                  <summary class="summary-click">用回饋重寫</summary>
+                  <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/revise-plan" class="mt-1">
+                    <%- include('../partials/csrf') %>
+                    <textarea name="feedback_md" rows="8" class="textarea"
+                      placeholder="告訴 Planner 哪裡要改(缺什麼、方向不對、太模糊...)。" required></textarea>
+                    <button class="btn btn-primary mt-1">送出 → Planner 重跑(iteration +1)</button>
+                  </form>
+                </details>
+              </section>
+            <% } %>
+            <% if (canReviseImplementer) { %>
+              <details id="task-revise" class="details-box" <%= t.status === 'waiting-to-publish' ? 'open' : '' %>>
+                <summary class="summary-click">附回饋重跑(同 branch 繼續改)</summary>
+                <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/revise" class="mt-1">
+                  <%- include('../partials/csrf') %>
+                  <textarea name="feedback_md" rows="8" class="textarea"
+                    placeholder="把 reviewer 的 feedback 或你要修改的內容貼進來。worker 會在同一個 feature branch 繼續改。" required></textarea>
+                  <button class="btn btn-primary mt-1">送出 → 重跑(iteration +1)</button>
+                </form>
+              </details>
+            <% } %>
+            <% if (t.status === 'waiting-review') { %>
+              <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/mark-done" class="panel-box">
+                <%- include('../partials/csrf') %>
+                <% if (prs && prs.length > 0) { %>
+                  <details open>
+                    <summary>標記完成前回填 merge commit</summary>
+                    <table class="tbl mt-1">
+                      <thead><tr><th>Repo</th><th>Merge commit</th><th>合併時間(epoch, 可空)</th></tr></thead>
+                      <tbody>
+                        <% prs.forEach((p) => { %>
+                          <tr>
+                            <td>
+                              <code><%= p.repo %></code>
+                              <input type="hidden" name="repo" value="<%= p.repo %>">
+                            </td>
+                            <td><input class="input" name="merge_commit" value="<%= p.merge_commit || '' %>" placeholder="GitHub merge commit SHA"></td>
+                            <td><input class="input" name="merged_at" value="<%= p.merged_at || '' %>" placeholder="auto"></td>
+                          </tr>
+                        <% }) %>
+                      </tbody>
+                    </table>
+                  </details>
+                <% } %>
+                <button class="btn btn-primary mt-1">標記完成(合併所有 PR)</button>
+              </form>
+              <details id="task-fork" class="details-box">
+                <summary class="summary-click">Fork(基於本 branch 開新 task)</summary>
+                <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/fork" class="mt-1">
+                  <%- include('../partials/csrf') %>
+                  <label>新 task 標題</label>
+                  <input class="input" type="text" name="title" required>
+                  <textarea name="plan_md" rows="8" class="textarea mt-1"
+                    placeholder="新 task 的 plan。worker 從本 task 的 feature branch 分支出去做。" required></textarea>
+                  <button class="btn mt-1">開 fork task</button>
+                </form>
+              </details>
+            <% } %>
+            <% if (['waiting-review','waiting-to-publish','publish-failed','waiting-plan-review','review-failed'].includes(t.status)) { %>
+              <form id="task-reject" data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/reject" class="panel-box"
+                    onsubmit="return confirm('確定拒絕這個 task?');">
+                <%- include('../partials/csrf') %>
+                <button class="btn btn-danger">拒絕</button>
+              </form>
+            <% } %>
+            <% if (['done','failed','rejected','cancelled','dependency-failed'].includes(t.status)) { %>
+              <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/delete" class="panel-box"
+                    onsubmit="return confirm('永久刪除此 task 紀錄?(包括 events / PR 記錄 / tmux log)');">
+                <%- include('../partials/csrf') %>
+                <button class="btn btn-danger">刪除此紀錄</button>
+              </form>
+            <% } %>
+          </div>
+        <%- include('../partials/ui/tab-panel-close') %>
+
+        <%- include('../partials/ui/tab-panel-open', { id: 'meta', active: activeTab }) %>
+          <dl class="kv">
+            <dt>任務 ID</dt><dd><code><%= t.id %></code></dd>
+            <dt>模式</dt><dd><%= isPlanner ? 'plan' : 'implement' %></dd>
+            <dt>Agent backend</dt><dd><%= t.worker_backend || '等待中' %></dd>
+            <dt>狀態</dt><dd><%- include('../partials/ui/status', { status: t.status }) %></dd>
+            <dt>角色</dt><dd><%= t.role || '預設' %></dd>
+            <dt>VM</dt><dd><%= t.vm_id ?? '—' %></dd>
+            <dt>輪次</dt><dd><%= t.iteration || 1 %></dd>
+            <dt>Agent runtime</dt><dd><%= agentRuntimeText %></dd>
+            <dt>建立時間</dt><dd><%= formatTime(t.created_at) %></dd>
+            <% if (t.parent_task_id) { %>
+              <dt>Fork 自</dt><dd><a href="/tasks/<%= t.parent_task_id %>"><code><%= t.parent_task_id %></code></a></dd>
+            <% } %>
+            <% if (plannerTask) { %>
+              <dt>來自 Plan</dt>
+              <dd><a href="/tasks/<%= plannerTask.id %>"><code><%= plannerTask.id.slice(0,8) %></code></a> <span class="muted"><%= plannerTask.title %> (<%= plannerTask.status %>)</span></dd>
+            <% } %>
+          </dl>
+
+          <h3 class="pane-section-title">相依</h3>
+          <% if (dependencies && dependencies.length > 0) { %>
+            <table class="tbl">
+              <thead><tr><th>Task</th><th>Status</th><th>Reason</th><th>Repos</th></tr></thead>
+              <tbody>
+                <% dependencies.forEach((dep) => { %>
+                  <tr>
+                    <td><a href="/tasks/<%= dep.id %>"><code><%= dep.id.slice(0,8) %></code></a> <%= dep.title %></td>
+                    <td><%- include('../partials/ui/status', { status: dep.status }) %></td>
+                    <td><%= dep.reason || '—' %></td>
+                    <td><%= dep.repos && dep.repos.length > 0 ? dep.repos.map((r) => `${r.repo}:${r.materialized ? 'ready' : 'pending'}`).join(', ') : '—' %></td>
+                  </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          <% } else { %>
+            <p class="muted">無相依條件</p>
+          <% } %>
+
+          <% if (implementerTasks && implementerTasks.length > 0) { %>
+            <h3 class="pane-section-title">實作任務</h3>
+            <ul>
+              <% implementerTasks.forEach((it) => { %>
+                <li><a href="/tasks/<%= it.id %>"><code><%= it.id.slice(0,8) %></code></a> <%= it.title %> <span class="muted">(<%= it.status %>)</span></li>
+              <% }) %>
+            </ul>
+          <% } %>
+
+          <details class="details-debug">
+            <summary class="summary-danger">Debug: 強制改狀態(bypass state machine)</summary>
+            <form data-csrf="_csrf" method="POST" action="/tasks/<%= t.id %>/force-status" class="mt-1">
+              <%- include('../partials/csrf') %>
+              <label>目標狀態</label>
+              <select class="select" name="status" required>
+                <option value="">-- 選一個 --</option>
+                <option value="queued">queued</option>
+                <option value="running">running</option>
+                <option value="coding">coding</option>
+                <option value="reviewing">reviewing</option>
+                <option value="waiting-plan-review">waiting-plan-review</option>
+                <option value="waiting-to-publish">waiting-to-publish</option>
+                <option value="waiting-review">waiting-review</option>
+                <option value="done">done</option>
+                <option value="failed">failed</option>
+                <option value="rejected">rejected</option>
+                <option value="cancelled">cancelled</option>
+              </select>
+              <button class="btn btn-danger mt-1" onclick="return confirm('確定要強制改狀態?這會 bypass 所有檢查。');">強制改</button>
+            </form>
+          </details>
+        <%- include('../partials/ui/tab-panel-close') %>
+      </div>
+    </main>
+
+    <aside class="task-workbench-side">
+      <div class="pane-head"><span class="pane-head-title">Timeline</span></div>
+      <div class="task-workbench-side-body">
+        <% if (events.length === 0) { %>
+          <p class="muted">尚無事件。</p>
+        <% } else { %>
+          <%- include('../partials/ui/timeline', { events: timelineEvents }) %>
+        <% } %>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<%- include('../partials/footer') %>

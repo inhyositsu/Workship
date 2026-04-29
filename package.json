@@ -1,0 +1,31 @@
+{
+  "name": "workship",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Self-hosted AI agent orchestrator for cross-repo autonomous development",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "migrate": "node server/db.js --migrate",
+    "local:up": "node scripts/workship-local-up",
+    "setup:docker-worker": "scripts/dev-docker-worker-setup",
+    "health": "scripts/workship-health-check",
+    "test": "node --test test/agent_backends.test.js test/claude_installer.test.js test/codex_installer.test.js test/compose_settings.test.js test/credential_enrollment.test.js test/credential_pool.test.js test/docker_runtime.test.js test/git_transport.test.js test/local_up.test.js test/main_agents_ui.test.js test/onboarding_docs.test.js test/operator_api.test.js test/operator_tokens.test.js test/pipeline_project.test.js test/pipeline_project_delete.test.js test/settings_env_override.test.js test/setup_readiness.test.js test/sibling_check.test.js test/task_dependency_materialization.test.js test/task_payload.test.js test/worker_runtimes.test.js test/workship_dispatch_plan.test.js test/workship_mcp_server.test.js",
+    "lint:style": "node scripts/lint-style.js",
+    "lint:style:strict": "node scripts/lint-style.js --strict"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.0.0",
+    "ejs": "^3.1.10",
+    "express": "^4.19.0",
+    "marked": "^18.0.2",
+    "morgan": "^1.10.0",
+    "node-pty": "^1.0.0",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

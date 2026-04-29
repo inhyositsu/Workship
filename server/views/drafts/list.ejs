@@ -1,0 +1,26 @@
+<%- include('../partials/header') %>
+
+<h1>草稿</h1>
+<p><a class="button" href="/drafts/new">+ 新增草稿</a></p>
+
+<% if (rows.length === 0) { %>
+  <p class="muted">尚無草稿,<a href="/drafts/new">建立第一個</a>。</p>
+<% } else { %>
+  <table>
+    <thead>
+      <tr><th>ID</th><th>標題</th><th>角色</th><th>最後修改</th></tr>
+    </thead>
+    <tbody>
+      <% rows.forEach(d => { %>
+        <tr>
+          <td><a href="/drafts/<%= d.id %>"><%= d.id.slice(0,8) %></a></td>
+          <td><%= d.title %></td>
+          <td><%= d.role %></td>
+          <td><%= formatTime(d.updated_at) %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

@@ -1,0 +1,11 @@
+<% if (typeof currentUser !== 'undefined' && currentUser) { %>
+</div>
+</main>
+</div>
+<% } else { %>
+</main>
+<footer><small><%= typeof lang !== 'undefined' && lang === 'en' ? 'Workship v0.1 - localhost only' : 'Workship v0.1 — 僅限 localhost 連線' %></small></footer>
+<% } %>
+<script src="/static/js/app.js"></script>
+</body>
+</html>

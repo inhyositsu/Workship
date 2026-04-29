@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const WORKSHIP_ROOT = path.resolve(__dirname, '..');
+const LANG = String(process.env.WORKSHIP_INSTALL_LANG || 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+const MSG = {
+  en: {
+    installSkills: '[workship-install] installing Codex Workship skills and helpers',
+    resolvingToken: '[workship-install] resolving WORKSHIP_ADMIN_TOKEN',
+    updatingConfig: '[workship-install] updating Codex MCP config',
+    backedUp: '[workship-install] backed up Codex config: ',
+    complete: 'Workship Codex operator install complete.',
+    workshipUrl: '  Workship URL : ',
+    codexConfig: '  Codex config : ',
+    restart: 'Restart Codex so the Workship MCP server starts with the new env.',
+    failed: '[workship-install] failed: ',
+  },
+  zh: {
+    installSkills: '[workship-install] 正在安裝 Codex Workship skills 與 helper',
+    resolvingToken: '[workship-install] 正在取得 WORKSHIP_ADMIN_TOKEN',
+    updatingConfig: '[workship-install] 正在更新 Codex MCP config',
+    backedUp: '[workship-install] 已備份 Codex config：',
+    complete: 'Workship Codex operator 安裝完成。',
+    workshipUrl: '  Workship URL：',
+    codexConfig: '  Codex config：',
+    restart: '請重啟 Codex，讓 Workship MCP server 以新的 env 啟動。',
+    failed: '[workship-install] 失敗：',
+  },
+}[LANG];
+
+function shell(command, args, options = {}) {
+  return execFileSync(command, args, {
+    cwd: options.cwd || WORKSHIP_ROOT,
+    encoding: 'utf8',
+    stdio: options.stdio || ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function tomlString(value) {
+  return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function codexMcpBlock({ workshipUrl, adminToken }) {
+  return [
+    '[mcp_servers.workship]',
+    'command = "workship-mcp-server"',
+    `env = { WORKSHIP_URL = ${tomlString(workshipUrl)}, WORKSHIP_ADMIN_TOKEN = ${tomlString(adminToken)} }`,
+  ].join('\n');
+}
+
+function upsertCodexWorkshipMcpConfig(existing, options) {
+  const block = codexMcpBlock(options);
+  const normalized = String(existing || '').replace(/\s+$/g, '');
+  const lines = normalized ? normalized.split('\n') : [];
+  const start = lines.findIndex((line) => /^\s*\[mcp_servers\.workship\]\s*$/.test(line));
+  if (start === -1) {
+    return `${normalized ? `${normalized}\n\n` : ''}${block}\n`;
+  }
+
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^\s*\[/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+
+  const nextLines = [
+    ...lines.slice(0, start),
+    ...block.split('\n'),
+    ...lines.slice(end),
+  ];
+  return `${nextLines.join('\n').replace(/\s+$/g, '')}\n`;
+}
+
+function readAdminTokenFromCompose() {
+  const containerId = shell('docker', ['compose', 'ps', '-q', 'workship-web']).trim();
+  if (!containerId) {
+    throw new Error('workship-web container is not running; start it with: docker compose up -d --build');
+  }
+
+  const script = [
+    "const { db } = require('/app/server/db');",
+    "const row = db.prepare(\"SELECT value FROM settings WHERE key = 'admin_token'\").get();",
+    "process.stdout.write(String(row && row.value || ''));",
+  ].join(' ');
+  const token = shell('docker', ['compose', 'exec', '-T', 'workship-web', 'node', '-e', script]).trim();
+  if (!token) throw new Error('admin_token is empty in workship-web settings');
+  return token;
+}
+
+function resolveAdminToken() {
+  const envToken = String(process.env.WORKSHIP_ADMIN_TOKEN || '').trim();
+  if (envToken) return envToken;
+  return readAdminTokenFromCompose();
+}
+
+function installCodexSkills() {
+  shell(path.join(WORKSHIP_ROOT, 'scripts/install-codex-workship-skills'), [], {
+    stdio: 'inherit',
+  });
+}
+
+function writeCodexConfig({ workshipUrl, adminToken, codexHome }) {
+  const home = codexHome || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  const configPath = path.join(home, 'config.toml');
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
+  if (existing) {
+    const backupPath = `${configPath}.bak-${Date.now()}`;
+    fs.copyFileSync(configPath, backupPath);
+    fs.chmodSync(backupPath, 0o600);
+    console.log(`${MSG.backedUp}${backupPath}`);
+  }
+
+  const next = upsertCodexWorkshipMcpConfig(existing, { workshipUrl, adminToken });
+  fs.writeFileSync(configPath, next, { mode: 0o600 });
+  fs.chmodSync(configPath, 0o600);
+  return configPath;
+}
+
+function main() {
+  const workshipUrl = String(
+    process.env.WORKSHIP_OPERATOR_URL ||
+    process.env.WORKSHIP_URL ||
+    'http://127.0.0.1:3000'
+  ).replace(/\/+$/, '');
+
+  console.log(MSG.installSkills);
+  installCodexSkills();
+
+  console.log(MSG.resolvingToken);
+  const adminToken = resolveAdminToken();
+
+  console.log(MSG.updatingConfig);
+  const configPath = writeCodexConfig({ workshipUrl, adminToken });
+
+  console.log('');
+  console.log(MSG.complete);
+  console.log(`${MSG.workshipUrl}${workshipUrl}`);
+  console.log(`${MSG.codexConfig}${configPath}`);
+  console.log('');
+  console.log(MSG.restart);
+}
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (err) {
+    console.error(`${MSG.failed}${err.message || String(err)}`);
+    process.exit(1);
+  }
+}
+
+module.exports = {
+  codexMcpBlock,
+  readAdminTokenFromCompose,
+  resolveAdminToken,
+  tomlString,
+  upsertCodexWorkshipMcpConfig,
+};

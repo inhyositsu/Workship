@@ -1,0 +1,55 @@
+<%- include('../partials/header') %>
+
+<h1>新增任務</h1>
+
+<form data-csrf="_csrf" method="POST" action="/tasks">
+  <%- include('../partials/csrf') %>
+  <label>標題
+    <input name="title" required>
+  </label>
+
+  <label>角色
+    <select name="role">
+      <% if (roles.length === 0) { %>
+        <option value="">(尚未建立角色,請先到「角色」頁新增)</option>
+      <% } %>
+      <% roles.forEach(r => { %>
+        <option value="<%= r.name %>"><%= r.name %></option>
+      <% }) %>
+    </select>
+  </label>
+
+  <label>模式
+    <select name="mode">
+      <option value="implement" <%= requestedMode === 'implement' ? 'selected' : '' %>>Implementer：啟動 agent 執行 PLAN</option>
+      <option value="manual" <%= requestedMode === 'manual' ? 'selected' : '' %>>Manual VM：只開空 tmux，等待使用者進入</option>
+    </select>
+  </label>
+
+  <label>涉及 Repos(JSON 陣列,Phase 0.2 會改成挑選介面)
+    <textarea name="repos" rows="4" placeholder='[{"name":"ExamplePackets","github_url":"git@github.com:workship/ExamplePackets.git","base_branch":"main"}]'></textarea>
+  </label>
+
+  <label>NFS 掛載(從資源清單選;Phase 0.3 會完整接)
+    <% if (assets.length === 0) { %>
+      <p class="muted">尚未登錄任何資源。</p>
+    <% } %>
+    <% assets.forEach(a => { %>
+      <div><input type="checkbox" name="mounts" value="<%= a.name %>"> <%= a.name %></div>
+    <% }) %>
+  </label>
+
+  <label>任務描述 / 計劃(Markdown)
+    <textarea name="plan_md" rows="20" placeholder="Manual VM 可留空。Implementer task 請填：&#10;&#10;## 目標&#10;&#10;## 步驟&#10;&#10;## 驗收條件&#10;&#10;## 禁止事項"></textarea>
+  </label>
+
+  <label>相依 Task IDs（每列一個）
+    <textarea name="depends_on" rows="6" placeholder="例如：
+abc123...
+def456..."></textarea>
+  </label>
+
+  <button type="submit" class="button">建立任務</button>
+</form>
+
+<%- include('../partials/footer') %>

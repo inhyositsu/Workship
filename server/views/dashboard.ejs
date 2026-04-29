@@ -1,0 +1,191 @@
+<%- include('partials/header') %>
+
+<% const countByStatus = Object.fromEntries(counts.map((c) => [c.status, c.n])); %>
+<% const activeCount = activeWorkers.length; %>
+<% const failedCount = (countByStatus.failed || 0) + (countByStatus['review-failed'] || 0) + (countByStatus['publish-failed'] || 0) + (countByStatus['dependency-failed'] || 0); %>
+<% const kpis = [
+  { label: 'Active', value: activeCount, delta: activeCount > 0 ? '+' + activeCount + ' running' : 'all idle', dir: activeCount > 0 ? 'up' : '', points: '0,24 18,20 36,22 54,14 72,10 90,15 108,8' },
+  { label: 'Waiting on you', value: waitingReview, delta: waitingReview + ' review queue', dir: waitingReview > 0 ? 'down' : 'up', points: '0,16 18,14 36,18 54,12 72,16 90,10 108,14' },
+  { label: 'Done today', value: completedToday, delta: '+' + completedToday + ' today', dir: 'up', points: '0,26 18,24 36,18 54,18 72,12 90,10 108,6' },
+  { label: 'Failed · 24h', value: failedCount, delta: failedCount > 0 ? failedCount + ' needs attention' : 'clear', dir: failedCount > 0 ? 'down' : 'up', points: '0,10 18,14 36,9 54,18 72,20 90,22 108,24' },
+]; %>
+
+<div class="page-head dashboard-head">
+  <div>
+    <h1 class="page-title">總覽</h1>
+    <p class="page-subtitle">Workship 專注於 worker、pipeline、planner、review 四個交付角色。</p>
+  </div>
+  <div class="row gap-tight wrap">
+    <a class="btn" href="/drafts/new">新增草稿</a>
+    <a class="btn btn-primary" href="/tasks/plan/new">派 Planner 任務</a>
+  </div>
+</div>
+
+<section class="card mb-2">
+  <div class="card-body">
+    <div class="row between gap-tight wrap">
+      <div>
+        <strong>Delivery control plane</strong>
+        <div class="muted">以 Planner 產出 PLAN、Worker 實作、Reviewer gate、Pipeline 追蹤 wave 與狀態。</div>
+      </div>
+      <div class="row gap-tight wrap">
+        <a class="btn" href="/projects">Pipeline</a>
+        <a class="btn btn-primary" href="/tasks/plan/new">Plan next task</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<% if (setupState && !setupState.completed_at) { %>
+  <section class="card mb-2">
+    <div class="card-body">
+      <div class="row between gap-tight wrap">
+        <div>
+          <strong>First-run setup is incomplete.</strong>
+          <div class="muted">先完成 `/setup`、Docker socket trust、runtime settings 與 browser credential enrollment。</div>
+        </div>
+        <a class="btn btn-primary" href="/setup">Open setup wizard</a>
+      </div>
+    </div>
+  </section>
+<% } %>
+
+<section class="dashboard-kpis">
+  <% kpis.forEach((kpi) => { %>
+    <article class="card stat-card">
+      <div class="card-body">
+        <div class="stat">
+          <div class="stat-value"><%= kpi.value %></div>
+          <div class="stat-label"><%= kpi.label %></div>
+          <div class="stat-delta <%= kpi.dir %>"><%= kpi.delta %></div>
+        </div>
+        <svg class="stat-sparkline" viewBox="0 0 108 32" aria-hidden="true">
+          <polyline points="<%= kpi.points %>"></polyline>
+        </svg>
+      </div>
+    </article>
+  <% }) %>
+</section>
+
+<section class="dashboard-grid">
+  <article class="card dashboard-main-card">
+    <div class="card-head">
+      <h3 class="card-title">Tasks <span class="label-tag"><%= recent.length %></span></h3>
+      <a class="btn btn-sm btn-ghost" href="/tasks">查看全部</a>
+    </div>
+    <div class="card-body flush">
+      <% if (recent.length === 0) { %>
+        <div class="empty">尚無任務,<a href="/tasks/new">建立第一個</a>。</div>
+      <% } else { %>
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th class="tbl-col-status">Status</th>
+              <th>Title</th>
+              <th class="tbl-col-iter">Iter</th>
+              <th class="tbl-col-repo">Repo · Branch</th>
+              <th class="tbl-col-diff">Diff</th>
+              <th class="tbl-col-role">Updated</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% recent.forEach((t) => { %>
+              <% let repoBranch = t.repo_branch; %>
+              <% if (!repoBranch) {
+                try {
+                  const repos = JSON.parse(t.repos_json || '[]');
+                  repoBranch = repos[0]?.name || repos[0] || '—';
+                } catch { repoBranch = '—'; }
+              } %>
+              <tr onclick="if (!event.target.closest('a,button,form,input,textarea,select')) location.href='/tasks/<%= t.id %>'">
+                <td><%- include('partials/status', { value: t.status }) %></td>
+                <td>
+                  <a href="/tasks/<%= t.id %>" class="tbl-link"><%= t.title %></a>
+                  <div class="row gap-tight mt-tight">
+                    <span class="mono faint text-xs"><%= t.id.slice(0,8) %></span>
+                    <span class="faint">·</span>
+                    <span class="badge"><%= t.mode === 'plan' ? '規劃' : '實作' %></span>
+                  </div>
+                </td>
+                <td><span class="mono dim"><%= t.iteration || 1 %></span></td>
+                <td><span class="mono faint"><%= repoBranch %></span></td>
+                <td>
+                  <% if (t.commit_count) { %>
+                    <span class="diff-add-count"><%= t.commit_count %></span>
+                    <span class="faint">commits</span>
+                  <% } else { %>
+                    <span class="faint">—</span>
+                  <% } %>
+                </td>
+                <td class="mono faint text-sm"><%= formatTime(t.updated_at) %></td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      <% } %>
+    </div>
+  </article>
+
+  <aside class="dashboard-side">
+    <article class="card">
+      <div class="card-head">
+        <h3 class="card-title">Active workers <span class="label-tag"><%= activeWorkers.length %></span></h3>
+      </div>
+      <div class="card-body">
+        <% if (activeWorkers.length === 0) { %>
+          <p class="muted">目前沒有執行中的 worker。</p>
+        <% } else { %>
+          <div class="dashboard-list">
+            <% activeWorkers.forEach((w) => { %>
+              <a class="dashboard-list-item" href="/tasks/<%= w.id %>">
+                <span class="live-dot"></span>
+                <span class="dashboard-list-main">
+                  <span><%= w.title %></span>
+                  <span class="mono faint"><%= w.vm_id %> · <%= w.worker_backend || 'backend' %></span>
+                </span>
+                <%- include('partials/status', { value: w.status }) %>
+              </a>
+            <% }) %>
+          </div>
+        <% } %>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <h3 class="card-title">Recent activity</h3>
+      </div>
+      <div class="card-body">
+        <% if (recentActivity.length === 0) { %>
+          <p class="muted">尚無活動。</p>
+        <% } else { %>
+          <%- include('partials/ui/timeline', {
+            events: recentActivity.map((e) => ({
+              status: e.status || 'queued',
+              label: e.type,
+              meta: e.title || e.task_id.slice(0, 8),
+              time: formatTime(e.timestamp),
+              href: '/tasks/' + e.task_id,
+            })),
+          }) %>
+        <% } %>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <h3 class="card-title">Queue depth</h3>
+      </div>
+      <div class="card-body">
+        <div class="queue-depth-value"><%= queueDepth %></div>
+        <div class="queue-depth-meta">
+          <span>queued <%= countByStatus.queued || 0 %></span>
+          <span>dispatching <%= countByStatus.dispatching || 0 %></span>
+          <span>deps <%= countByStatus['waiting-dependencies'] || 0 %></span>
+        </div>
+      </div>
+    </article>
+  </aside>
+</section>
+
+<%- include('partials/footer') %>

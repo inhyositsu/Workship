@@ -1,0 +1,30 @@
+<%- include('../partials/header') %>
+
+<h1>角色</h1>
+<p><a class="button" href="/roles/new">+ 新增角色</a></p>
+
+<% if (roles.length === 0) { %>
+  <p class="muted">尚無角色,<a href="/roles/new">建立第一個</a>。</p>
+<% } else { %>
+  <table>
+    <thead><tr><th>名稱</th><th>大小</th><th>更新時間</th><th></th></tr></thead>
+    <tbody>
+      <% roles.forEach(r => { %>
+        <tr>
+          <td><a href="/roles/<%= r.name %>/edit"><%= r.name %></a></td>
+          <td><%= r.size %> 字元</td>
+          <td><%= formatTime(r.updated_at) %></td>
+          <td>
+            <form data-csrf="_csrf" method="POST" action="/roles/<%= r.name %>/delete" class="form-inline"
+                  onsubmit="return confirm('刪除角色「<%= r.name %>」?')">
+              <%- include('../partials/csrf') %>
+              <button>刪除</button>
+            </form>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

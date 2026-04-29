@@ -1,0 +1,37 @@
+<%- include('../partials/header') %>
+
+<h1>編輯草稿</h1>
+
+<form data-csrf="_csrf" method="POST" action="/drafts/<%= d.id %>">
+  <%- include('../partials/csrf') %>
+  <label>標題<input name="title" required value="<%= d.title %>"></label>
+
+  <label>角色
+    <select name="role">
+      <option value="" <%= !d.role ? "selected" : "" %>>(不指定)</option>
+      <% roles.forEach(r => { %>
+        <option value="<%= r.name %>" <%= r.name===d.role?'selected':'' %>><%= r.name %></option>
+      <% }) %>
+    </select>
+  </label>
+
+  <label>涉及 Repos(JSON 陣列)
+    <textarea name="repos" rows="4"><%= d.repos_json %></textarea>
+  </label>
+
+  <label>NFS 掛載
+    <% const picked = new Set(JSON.parse(d.mounts_json || '[]')); %>
+    <% assets.forEach(a => { %>
+      <div><input type="checkbox" name="mounts" value="<%= a.name %>" <%= picked.has(a.name)?'checked':'' %>> <%= a.name %></div>
+    <% }) %>
+  </label>
+
+  <label>任務描述 / 計劃(Markdown)
+    <textarea name="plan" rows="20" required><%= d.plan_md %></textarea>
+  </label>
+
+  <button type="submit" class="button">儲存變更</button>
+  <a class="button" href="/drafts/<%= d.id %>">取消</a>
+</form>
+
+<%- include('../partials/footer') %>

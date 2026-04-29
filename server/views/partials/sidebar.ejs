@@ -1,0 +1,64 @@
+<% const chromeEn = typeof lang !== 'undefined' && lang === 'en'; %>
+<% const ct = (zh, en) => chromeEn ? en : zh; %>
+<aside class="sidebar">
+  <div class="sb-brand">
+    <div class="sb-logo">W</div>
+    <div class="sb-name">Workship<span class="sb-name-tag">v0.1</span></div>
+    <button class="sb-collapse-btn" id="sb-collapse" type="button" title="<%= ct('收合側欄', 'Collapse sidebar') %>" aria-label="<%= ct('收合側欄', 'Collapse sidebar') %>" aria-expanded="true">‹</button>
+  </div>
+
+  <a class="sb-search" href="#" onclick="openCmdK(); return false;">
+    <span class="sb-search-text"><%= ct('搜尋或跳轉', 'Search or jump') %></span>
+    <span class="sb-search-kbd">⌘K</span>
+  </a>
+
+  <nav class="sb-nav" aria-label="<%= ct('主選單', 'Main menu') %>">
+    <% const active = typeof activeNav !== 'undefined' ? activeNav : 'dashboard'; %>
+    <% const groups = [
+      { label: ct('工作區', 'Workspace'), items: [
+        { id: 'dashboard', label: ct('總覽', 'Dashboard'), href: '/', icon: 'layout-dashboard' },
+        { id: 'tasks', label: ct('任務', 'Tasks'), href: '/tasks', icon: 'list-checks' },
+        { id: 'drafts', label: ct('草稿', 'Drafts'), href: '/drafts', icon: 'file-edit' },
+        { id: 'projects', label: ct('專案', 'Projects'), href: '/projects', icon: 'folder' },
+      ]},
+      { label: ct('資源', 'Resources'), items: [
+        { id: 'roles', label: ct('角色', 'Roles'), href: '/roles', icon: 'users' },
+        { id: 'skills', label: ct('技能', 'Skills'), href: '/skills', icon: 'wrench' },
+        { id: 'mirrors', label: 'Git Repos', href: '/repos', icon: 'git-fork' },
+        { id: 'assets', label: ct('資源', 'Assets'), href: '/assets', icon: 'package' },
+        { id: 'credentials', label: ct('Claude 憑證', 'Claude credentials'), href: '/credentials', icon: 'key' },
+        { id: 'codex', label: ct('Codex 憑證', 'Codex credentials'), href: '/codex-credentials', icon: 'key-round' },
+      ]},
+      { label: ct('系統', 'System'), items: [
+        ...(typeof setupCompleted === 'undefined' || !setupCompleted ? [
+          { id: 'setup', label: 'Setup', href: '/setup', icon: 'settings' },
+        ] : []),
+        { id: 'logs', label: ct('日誌', 'Logs'), href: '/logs', icon: 'scroll-text' },
+        { id: 'settings', label: ct('設定', 'Settings'), href: '/settings', icon: 'settings' },
+      ]},
+    ]; %>
+
+    <% groups.forEach(function (group) { %>
+      <div class="sb-section-label"><%= group.label %></div>
+      <% group.items.forEach(function (item) { %>
+        <a class="sb-item<%= active === item.id ? ' active' : '' %>" href="<%= item.href %>">
+          <%- icon(item.icon) %>
+          <span class="sb-item-label"><%= item.label %></span>
+          <% if (item.live) { %><span class="live-dot"></span><% } %>
+        </a>
+      <% }); %>
+    <% }); %>
+  </nav>
+
+  <div class="sb-footer">
+    <div class="sb-avatar"><%= currentUser.username.slice(0, 2).toUpperCase() %></div>
+    <div class="sb-user-meta">
+      <a class="sb-user-name" href="/account"><%= currentUser.username %></a>
+      <div class="sb-user-host"><%= ct('本機 Workship', 'Local Workship') %></div>
+    </div>
+    <form data-csrf="_csrf" method="POST" action="/logout" class="sb-logout">
+      <%- include('csrf') %>
+      <button class="icon-btn" type="submit" title="<%= ct('登出', 'Log out') %>">⎋</button>
+    </form>
+  </div>
+</aside>

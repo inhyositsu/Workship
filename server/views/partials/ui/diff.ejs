@@ -1,0 +1,16 @@
+<%
+const _hunks = Array.isArray(hunks) ? hunks : [];
+%><div class="diff">
+<% _hunks.forEach(function (hunk) { %>
+  <div class="diff-hunk"><%= hunk.header || '' %></div>
+  <% (hunk.lines || []).forEach(function (line) {
+    const kind = line.kind === 'add' ? 'add diff-line--add' : (line.kind === 'del' ? 'del diff-line--del' : 'ctx diff-line--ctx');
+  %>
+    <div class="diff-line <%= kind %>">
+      <span class="ln"><%= line.oldNo == null ? '' : line.oldNo %></span>
+      <span class="ln"><%= line.newNo == null ? '' : line.newNo %></span>
+      <span class="code"><%= line.text == null ? '' : line.text %></span>
+    </div>
+  <% }); %>
+<% }); %>
+</div>

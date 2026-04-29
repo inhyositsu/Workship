@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Lightweight helper for running noisy commands with bounded terminal output.
+#
+# - Captures full stdout/stderr to /tmp/workship-logs/<name>.log
+# - Prints command, exit code, log path, and bounded summary to terminal.
+# - Keeps default summary budget at 200 lines, override with --budget.
+
+set -euo pipefail
+
+SCRIPT_NAME="workship-run"
+DEFAULT_LOG_DIR="/tmp/workship-logs"
+DEFAULT_BUDGET=200
+DEFAULT_GREP='[Ee]rror|[Ff]atal|[Ff]ail(ed|ure)?|[Ee]xception|panic|segfault|denied|timeout'
+REPO_BASE_NAME=""
+COMMAND_TEXT=""
+BUDGET="$DEFAULT_BUDGET"
+GREP_PATTERN="$DEFAULT_GREP"
+
+usage() {
+  cat <<EOF
+Usage:
+  $SCRIPT_NAME [options] "<command>"
+
+Options:
+  --name <name>       Log file basename (default: command timestamp + pid)
+  --budget <n>        Tail/grep line budget (default: $DEFAULT_BUDGET)
+  --grep <pattern>    Grep regex for summary (default: built-in)
+  --help              Show this help
+
+Example:
+  $SCRIPT_NAME --name build "npm test"
+  $SCRIPT_NAME --budget 80 "rg -n TODO ."
+EOF
+  exit 1
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --name)
+      REPO_BASE_NAME="$2"
+      shift 2
+      ;;
+    --budget)
+      if [ "$#" -lt 2 ]; then
+        usage
+      fi
+      case "$2" in
+        ''|*[!0-9]*)
+          echo "error: --budget expects integer" >&2
+          exit 1
+          ;;
+      esac
+      BUDGET="$2"
+      shift 2
+      ;;
+    --grep)
+      GREP_PATTERN="$2"
+      shift 2
+      ;;
+    --help)
+      usage
+      ;;
+    --)
+      shift
+      break
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+if [ "$#" -eq 0 ]; then
+  usage
+fi
+
+COMMAND_TEXT="$*"
+mkdir -p "$DEFAULT_LOG_DIR"
+
+if [ -z "$REPO_BASE_NAME" ]; then
+  REPO_BASE_NAME="workship-run-$(date +%s)-$$"
+fi
+
+COMMAND_SLUG=$(printf '%s' "$REPO_BASE_NAME" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_//' | sed 's/_$//')
+if [ -z "$COMMAND_SLUG" ]; then
+  COMMAND_SLUG="workship-run-$$"
+fi
+LOG_PATH="${DEFAULT_LOG_DIR}/${COMMAND_SLUG}.log"
+
+set +e
+bash -lc "$COMMAND_TEXT" > "$LOG_PATH" 2>&1
+STATUS=$?
+set -e
+
+if [ "$BUDGET" -lt 0 ] 2>/dev/null; then
+  BUDGET="$DEFAULT_BUDGET"
+fi
+
+echo "[workship-run] command: $COMMAND_TEXT"
+echo "[workship-run] exit: $STATUS"
+echo "[workship-run] log: $LOG_PATH"
+echo "[workship-run] tail (${BUDGET} lines):"
+if [ -s "$LOG_PATH" ]; then
+  tail -n "$BUDGET" "$LOG_PATH"
+else
+  echo "(no output)"
+fi
+
+echo "[workship-run] grep summary (${GREP_PATTERN}, ${BUDGET} lines):"
+if grep -nE "$GREP_PATTERN" "$LOG_PATH" 2>/dev/null | head -n "$BUDGET"; then
+  :
+else
+  echo "(no grep matches)"
+fi
+
+exit "$STATUS"

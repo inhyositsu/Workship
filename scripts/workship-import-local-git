@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: <path-to-workship>/scripts/workship-import-local-git <repo_name> [default_branch]
+
+Run this from the local Git repository you want to import into Workship Docker.
+USAGE
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  usage
+  exit 2
+fi
+
+REPO_NAME="$1"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSHIP_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+COMPOSE_FILE="$WORKSHIP_ROOT/docker-compose.yml"
+
+if [[ ! "$REPO_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "error: repo_name can only contain [A-Za-z0-9._-]" >&2
+  exit 2
+fi
+
+if [[ ! -f "$COMPOSE_FILE" ]]; then
+  echo "error: docker-compose.yml not found at $COMPOSE_FILE" >&2
+  exit 1
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "error: docker command not found" >&2
+  exit 1
+fi
+
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [[ -z "$REPO_ROOT" ]]; then
+  echo "error: run this command inside the Git repository to import" >&2
+  exit 1
+fi
+
+DEFAULT_BRANCH="${2:-}"
+if [[ -z "$DEFAULT_BRANCH" ]]; then
+  DEFAULT_BRANCH="$(git -C "$REPO_ROOT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+fi
+if [[ -z "$DEFAULT_BRANCH" ]]; then
+  DEFAULT_BRANCH="main"
+fi
+
+WEB_CONTAINER="$(docker compose -f "$COMPOSE_FILE" ps -q workship-web)"
+if [[ -z "$WEB_CONTAINER" ]]; then
+  echo "error: workship-web container is not running; start it with: docker compose -f \"$COMPOSE_FILE\" up -d" >&2
+  exit 1
+fi
+
+REPOS_VOLUME="$(
+  docker inspect "$WEB_CONTAINER" \
+    --format '{{range .Mounts}}{{if eq .Destination "/workship/repos"}}{{.Name}}{{end}}{{end}}'
+)"
+if [[ -z "$REPOS_VOLUME" ]]; then
+  echo "error: could not find the /workship/repos Docker volume on workship-web" >&2
+  exit 1
+fi
+
+WEB_IMAGE="$(docker inspect "$WEB_CONTAINER" --format '{{.Config.Image}}')"
+if [[ -z "$WEB_IMAGE" ]]; then
+  echo "error: could not resolve workship-web image" >&2
+  exit 1
+fi
+
+echo "[workship-import] ensuring Workship Git Repo exists: $REPO_NAME"
+docker compose -f "$COMPOSE_FILE" exec -T workship-web \
+  node scripts/workship-create-empty-mirror "$REPO_NAME" "$DEFAULT_BRANCH"
+
+echo "[workship-import] pushing $REPO_ROOT to Workship Git Repo $REPO_NAME"
+docker run --rm \
+  -e WORKSHIP_LOCAL_IMPORT=1 \
+  -v "$REPO_ROOT:/src" \
+  -v "$REPOS_VOLUME:/workship/repos" \
+  -w /src \
+  --entrypoint git \
+  "$WEB_IMAGE" \
+  -c safe.directory=/src push "/workship/repos/$REPO_NAME.git" --mirror
+
+echo "[workship-import] imported $REPO_NAME"

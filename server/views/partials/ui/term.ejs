@@ -1,0 +1,4 @@
+<%
+const _text = String(typeof text !== 'undefined' && text != null ? text : '');
+const _size = typeof size !== 'undefined' ? size : null;
+%><pre class="term<%= _size ? ` term--${_size}` : '' %>"><%= _text %></pre>

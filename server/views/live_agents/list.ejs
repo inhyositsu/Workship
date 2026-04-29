@@ -1,0 +1,42 @@
+<%- include('../partials/header') %>
+
+<h1>Live Agent</h1>
+
+<p>
+  <a class="button" href="/live-agents/new">新增 Live Agent</a>
+</p>
+
+<% if (rows.length === 0) { %>
+  <p class="muted">尚無 live agent session。</p>
+<% } else { %>
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>標題</th>
+        <th>Backend</th>
+        <th>狀態</th>
+        <th>VM</th>
+        <th>建立</th>
+        <th>更新</th>
+        <th>結束</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% rows.forEach(s => { %>
+        <tr>
+          <td><a href="/live-agents/<%= s.id %>"><%= s.id.slice(0,8) %></a></td>
+          <td><%= s.title %></td>
+          <td><%= s.backend %></td>
+          <td><%- include('../partials/ui/status', { status: s.status }) %></td>
+          <td><%= s.vm_id ?? '—' %></td>
+          <td><%= formatTime(s.created_at) %></td>
+          <td><%= formatTime(s.updated_at) %></td>
+          <td><%= s.ended_at ? formatTime(s.ended_at) : '—' %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+
+<%- include('../partials/footer') %>

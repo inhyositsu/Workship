@@ -1,0 +1,15 @@
+[Unit]
+Description=Workship git-http transport service
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/workship
+Environment=NODE_ENV=production
+Environment=WORKSHIP_REPOS_DIR=%h/.workship/repos
+ExecStart=/usr/bin/node %h/workship/scripts/workship-git-http-service.js
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

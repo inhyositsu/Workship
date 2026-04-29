@@ -1,0 +1,243 @@
+#!/usr/bin/env node
+'use strict';
+
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const readline = require('node:readline');
+
+const WORKSHIP_ROOT = path.resolve(__dirname, '..');
+const DEFAULT_WORKSHIP_URL = 'http://127.0.0.1:3000';
+
+const MESSAGES = {
+  en: {
+    chooseLanguage: [
+      '',
+      'Choose setup language / 選擇安裝語言',
+      '  1) 繁體中文',
+      '  2) English',
+      'Select language [zh, en] (default: English): ',
+    ],
+    startingCompose: '[workship-local-up] starting Docker Compose',
+    waitingForWeb: '[workship-local-up] waiting for workship-web',
+    webTimeout: 'workship-web did not become healthy in time; inspect with: docker compose logs workship-web',
+    chooseAgents: [
+      '',
+      'Install Workship MCP / Skills for which local Agent CLI?',
+      '  1) Codex',
+      '  2) Claude Code',
+      '  3) Both',
+      '  4) Skip MCP / Skills install',
+      'Select agents [codex, claude, both, skip] (default: codex): ',
+    ],
+    installCodex: '[workship-local-up] installing Codex Workship operator MCP / Skills',
+    installClaude: '[workship-local-up] installing Claude Code Workship operator MCP / Skills',
+    skipInstall: '[workship-local-up] skipped local Agent CLI MCP / Skills install',
+    ready: 'Local Workship is ready.',
+    ui: '  UI: ',
+    installedFor: '  Installed MCP / Skills for: ',
+    nextRestart: '  Next: restart the selected Agent CLI, then ask: workship 查目前狀態',
+    nextLater: '  Next: install MCP / Skills later with scripts/install-codex-workship-local or scripts/install-claude-workship-local',
+    failed: '[workship-local-up] failed: ',
+  },
+  zh: {
+    chooseLanguage: [
+      '',
+      '選擇安裝語言 / Choose setup language',
+      '  1) 繁體中文',
+      '  2) English',
+      '請選擇語言 [zh, en]（預設：繁體中文）：',
+    ],
+    startingCompose: '[workship-local-up] 正在啟動 Docker Compose',
+    waitingForWeb: '[workship-local-up] 等待 workship-web 就緒',
+    webTimeout: 'workship-web 在時限內沒有就緒；請檢查：docker compose logs workship-web',
+    chooseAgents: [
+      '',
+      '要把 Workship MCP / Skills 安裝到哪個本機 Agent CLI？',
+      '  1) Codex',
+      '  2) Claude Code',
+      '  3) 兩者都安裝',
+      '  4) 略過 MCP / Skills 安裝',
+      '請選擇 [codex, claude, both, skip]（預設：codex）：',
+    ],
+    installCodex: '[workship-local-up] 正在安裝 Codex Workship operator MCP / Skills',
+    installClaude: '[workship-local-up] 正在安裝 Claude Code Workship operator MCP / Skills',
+    skipInstall: '[workship-local-up] 已略過本機 Agent CLI MCP / Skills 安裝',
+    ready: 'Local Workship 已就緒。',
+    ui: '  UI：',
+    installedFor: '  已安裝 MCP / Skills 到：',
+    nextRestart: '  下一步：重啟已選擇的 Agent CLI，然後詢問：workship 查目前狀態',
+    nextLater: '  下一步：之後可用 scripts/install-codex-workship-local 或 scripts/install-claude-workship-local 安裝 MCP / Skills',
+    failed: '[workship-local-up] 失敗：',
+  },
+};
+
+function run(command, args, options = {}) {
+  return execFileSync(command, args, {
+    cwd: options.cwd || WORKSHIP_ROOT,
+    encoding: 'utf8',
+    stdio: options.stdio || 'inherit',
+  });
+}
+
+function capture(command, args) {
+  return execFileSync(command, args, {
+    cwd: WORKSHIP_ROOT,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normalizeAgentSelection(value, { defaultAgents = ['codex'] } = {}) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (!raw) return defaultAgents;
+  if (['all', 'both', 'codex+claude', 'claude+codex'].includes(raw)) return ['codex', 'claude'];
+  if (['none', 'skip', 'no'].includes(raw)) return [];
+  const out = [];
+  for (const part of raw.split(/[,\s]+/).filter(Boolean)) {
+    if (part === '1' || part === 'codex') out.push('codex');
+    if (part === '2' || part === 'claude' || part === 'claude-code') out.push('claude');
+    if (part === '3' || part === 'both' || part === 'all') out.push('codex', 'claude');
+  }
+  return [...new Set(out)];
+}
+
+function normalizeLanguage(value, { defaultLanguage = 'en' } = {}) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (!raw) return defaultLanguage;
+  if (['1', 'zh', 'zh-tw', 'tw', 'traditional', 'traditional-chinese', '繁體中文', '中文'].includes(raw)) {
+    return 'zh';
+  }
+  if (['2', 'en', 'english'].includes(raw)) return 'en';
+  return defaultLanguage;
+}
+
+function ask(question) {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  return new Promise((resolve) => {
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer);
+    });
+  });
+}
+
+async function chooseAgents(lang = 'en') {
+  if (process.env.WORKSHIP_AGENTS !== undefined) {
+    return normalizeAgentSelection(process.env.WORKSHIP_AGENTS);
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    return ['codex'];
+  }
+  const answer = await ask(MESSAGES[lang].chooseAgents.join('\n'));
+  return normalizeAgentSelection(answer);
+}
+
+async function chooseLanguage() {
+  if (process.env.WORKSHIP_INSTALL_LANG !== undefined) {
+    return normalizeLanguage(process.env.WORKSHIP_INSTALL_LANG, { defaultLanguage: 'en' });
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    return 'en';
+  }
+  const answer = await ask(MESSAGES.en.chooseLanguage.join('\n'));
+  return normalizeLanguage(answer, { defaultLanguage: 'en' });
+}
+
+function getWebContainerId() {
+  try {
+    return capture('docker', ['compose', 'ps', '-q', 'workship-web']);
+  } catch {
+    return '';
+  }
+}
+
+function getHealthStatus(containerId) {
+  if (!containerId) return '';
+  try {
+    return capture('docker', ['inspect', '--format', '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}', containerId]);
+  } catch {
+    return '';
+  }
+}
+
+async function waitForWeb({ timeoutMs = 120000, intervalMs = 2000, lang = 'en' } = {}) {
+  const started = Date.now();
+  process.stdout.write(MESSAGES[lang].waitingForWeb);
+  while (Date.now() - started < timeoutMs) {
+    const containerId = getWebContainerId();
+    const status = getHealthStatus(containerId);
+    if (status === 'healthy' || status === 'running') {
+      process.stdout.write(` ${status}\n`);
+      return;
+    }
+    process.stdout.write('.');
+    await sleep(intervalMs);
+  }
+  process.stdout.write('\n');
+  throw new Error(MESSAGES[lang].webTimeout);
+}
+
+async function main() {
+  const lang = await chooseLanguage();
+  const msg = MESSAGES[lang];
+  const workshipUrl = String(
+    process.env.WORKSHIP_OPERATOR_URL ||
+    process.env.WORKSHIP_URL ||
+    DEFAULT_WORKSHIP_URL
+  ).replace(/\/+$/, '');
+  console.log(msg.startingCompose);
+  run('docker', ['compose', 'up', '-d', '--build']);
+
+  await waitForWeb({ lang });
+
+  const agents = await chooseAgents(lang);
+  const installEnv = {
+    ...process.env,
+    WORKSHIP_INSTALL_LANG: lang,
+    WORKSHIP_OPERATOR_URL: workshipUrl,
+  };
+  if (agents.includes('codex')) {
+    console.log(msg.installCodex);
+    run('node', [path.join('scripts', 'install-codex-workship-local')], { env: installEnv });
+  }
+  if (agents.includes('claude')) {
+    console.log(msg.installClaude);
+    run('node', [path.join('scripts', 'install-claude-workship-local')], { env: installEnv });
+  }
+  if (agents.length === 0) {
+    console.log(msg.skipInstall);
+  }
+
+  console.log('');
+  console.log(msg.ready);
+  console.log(`${msg.ui}${workshipUrl}`);
+  if (agents.length > 0) {
+    console.log(`${msg.installedFor}${agents.join(', ')}`);
+    console.log(msg.nextRestart);
+  } else {
+    console.log(msg.nextLater);
+  }
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    const lang = normalizeLanguage(process.env.WORKSHIP_INSTALL_LANG, { defaultLanguage: 'en' });
+    console.error(`${MESSAGES[lang].failed}${err.message || String(err)}`);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  getHealthStatus,
+  getWebContainerId,
+  normalizeLanguage,
+  normalizeAgentSelection,
+  waitForWeb,
+};

@@ -1,0 +1,83 @@
+<%- include('../partials/header') %>
+
+<div class="codex-enroll-head">
+  <div>
+    <h1>Codex 手動設定</h1>
+    <p class="muted">
+      如果不想讓 Workship 開啟登入 runtime，可以在自己的電腦產生 Codex
+      <code>auth.json</code>，再貼到下方 slot。不要把同一份 <code>auth.json</code> 同時貼入多個 slot。
+    </p>
+  </div>
+  <a class="button" href="<%= simplifiedHref %>">使用簡化流程</a>
+  <% if (returnTo) { %><a class="button" href="<%= returnTo %>">回到 Setup</a><% } %>
+</div>
+
+<section class="task-actions">
+  <h2>手動流程</h2>
+  <ol>
+    <li>在自己的電腦建立一個新的 Codex home，例如 <code>mkdir -p ~/.codex-workship-slot1</code>。</li>
+    <li>執行 <code>CODEX_HOME=~/.codex-workship-slot1 codex login --device-auth</code>。</li>
+    <li>依照 Codex CLI 顯示的網址與機器碼，在瀏覽器完成 ChatGPT 登入。</li>
+    <li>登入完成後讀取 <code>~/.codex-workship-slot1/auth.json</code> 的完整 JSON。</li>
+    <li>把完整 JSON 貼到下方任一 empty/dead/idle slot 後儲存。</li>
+    <li>下一個 slot 請使用另一個新的目錄，例如 <code>~/.codex-workship-slot2</code>。</li>
+  </ol>
+</section>
+
+<p>
+  idle: <strong><%= idleCount %></strong> /
+  in-use: <strong><%= inUseCount %></strong> /
+  empty: <strong><%= emptyCount %></strong> /
+  dead: <strong><%= deadCount %></strong>
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Slot</th>
+      <th>狀態</th>
+      <th>任務</th>
+      <th>上次使用</th>
+      <th>上次輪替</th>
+      <th>Auth</th>
+      <th>操作</th>
+    </tr>
+  </thead>
+  <tbody>
+    <% for (const s of slots) { %>
+      <tr>
+        <td><%= s.id %></td>
+        <td><code><%= s.status %></code></td>
+        <td>
+          <% if (s.task_id) { %>
+            <a href="/tasks/<%= s.task_id %>"><%= s.task_id.slice(0, 8) %></a>
+          <% } else { %>
+            <span class="muted">-</span>
+          <% } %>
+        </td>
+        <td><%= s.last_used_at ? formatTime(s.last_used_at) : '-' %></td>
+        <td><%= s.last_rotated_at ? formatTime(s.last_rotated_at) : '-' %></td>
+        <td><%= s.auth_json ? '已設定' : '-' %></td>
+        <td>
+          <details>
+            <summary>上傳 / 覆寫</summary>
+            <form data-csrf="_csrf" method="POST" action="/codex-credentials/<%= s.id %>">
+              <%- include('../partials/csrf') %>
+              <textarea name="auth_json" rows="8" class="input-mono"
+                        placeholder='{"auth_mode":"chatgpt","tokens":{"refresh_token":"..."}}'></textarea>
+              <button type="submit" class="button">儲存 slot <%= s.id %></button>
+            </form>
+          </details>
+          <form data-csrf="_csrf" method="POST" action="/codex-credentials/<%= s.id %>/dead"
+                onsubmit="return confirm('標記 slot <%= s.id %> 為 dead?')">
+            <%- include('../partials/csrf') %>
+            <input type="hidden" name="reason" value="admin-marked dead">
+            <button type="submit" class="button">標記 dead</button>
+          </form>
+        </td>
+      </tr>
+    <% } %>
+  </tbody>
+</table>
+
+<%- include('../partials/footer') %>

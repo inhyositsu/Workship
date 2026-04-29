@@ -1,0 +1,29 @@
+<%- include('../partials/header') %>
+
+<h1>新增技能</h1>
+
+<form data-csrf="_csrf" method="POST" action="/skills">
+  <%- include('../partials/csrf') %>
+  <label>名稱(英數、-、_;會變成 skills/&lt;name&gt;/ 目錄名)
+    <input name="name" required pattern="[A-Za-z0-9_-]+" placeholder="delegate-work-async">
+  </label>
+
+  <label>SKILL.md 內容
+    <textarea name="body_md" rows="28" required placeholder="---
+name: delegate-work-async
+description: ...
+---
+
+## Purpose
+
+...
+
+## Workflow
+
+..."></textarea>
+  </label>
+
+  <button type="submit" class="button">儲存</button>
+</form>
+
+<%- include('../partials/footer') %>

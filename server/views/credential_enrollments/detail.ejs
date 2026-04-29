@@ -1,0 +1,92 @@
+<%- include('../partials/header') %>
+
+<h1><%= provider.label %> 登入憑證</h1>
+
+<section class="task-meta">
+  <dl>
+    <dt>Session ID</dt>
+    <dd><code><%= session.id %></code></dd>
+    <dt>Provider</dt>
+    <dd><%= provider.label %> (<code><%= provider.id %></code>)</dd>
+    <dt>狀態</dt>
+    <dd data-enrollment-status><%- include('../partials/ui/badge', { kind: 'credential', value: session.status, label: session.status }) %></dd>
+    <dt>Runtime</dt>
+    <dd><code data-enrollment-runtime><%= session.runtime_id || '—' %></code></dd>
+    <dt>目標 slot</dt>
+    <dd><%= session.target_slot_id ?? '—' %></dd>
+    <dt>建立時間</dt>
+    <dd><%= formatTime(session.created_at) %></dd>
+    <dt>更新時間</dt>
+    <dd><%= formatTime(session.updated_at) %></dd>
+    <dt>到期時間</dt>
+    <dd><%= formatTime(session.expires_at) %></dd>
+    <dt>結束時間</dt>
+    <dd><%= session.ended_at ? formatTime(session.ended_at) : '—' %></dd>
+    <dt>錯誤</dt>
+    <dd data-enrollment-error><%= session.error || '—' %></dd>
+  </dl>
+</section>
+
+<section class="mt-2">
+  <h2>登入指引</h2>
+  <p class="muted">在這個登入憑證專用的終端機內執行 <code><%= provider.loginHint %></code>，完成官方登入後再按匯入。</p>
+  <pre class="muted enrollment-help"><%= provider.helpMd %></pre>
+  <p class="muted">Workship 只會讀取 <code><%= provider.authPath %></code>，不會顯示內容。</p>
+  <% if (provider.id === 'codex') { %>
+    <p class="muted">Codex enrollment 使用 device auth，不需要 localhost callback 或 port forwarding。</p>
+  <% } %>
+</section>
+
+<section class="task-actions">
+  <h3>操作</h3>
+  <div data-enrollment-running-actions <%= session.status === 'running' ? '' : 'hidden' %>>
+    <form data-csrf="_csrf" method="POST" action="/credential-enrollments/<%= session.id %>/import" class="form-inline">
+      <%- include('../partials/csrf') %>
+      <label>
+        目標 slot
+        <input type="number" name="target_slot_id" min="1" placeholder="自動選擇">
+      </label>
+      <button type="submit">匯入憑證</button>
+    </form>
+    <form data-csrf="_csrf" method="POST" action="/credential-enrollments/<%= session.id %>/cancel" class="form-inline mt-1"
+          onsubmit="return confirm('確定取消這個登入 session?')">
+      <%- include('../partials/csrf') %>
+      <%- include('../partials/ui/button', { intent: 'danger', label: '取消', type: 'submit' }) %>
+    </form>
+  </div>
+  <div class="muted" data-enrollment-not-running <%= session.status === 'running' ? 'hidden' : '' %>>只有 running 狀態可匯入或取消。runtime ready 後這裡會自動顯示操作。</div>
+  <p class="mt-1"><a class="button" href="/credential-enrollments">回列表</a></p>
+</section>
+
+<section
+  class="task-terminal mt-2"
+  data-enrollment-terminal
+  data-session-id="<%= session.id %>"
+  data-initial-status="<%= session.status %>"
+  data-status-url="/credential-enrollments/<%= session.id %>/status">
+  <h3>即時終端</h3>
+  <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+  <script src="/static/vendor/xterm/xterm.js"></script>
+  <script src="/static/vendor/xterm/xterm-addon-fit.js"></script>
+  <script src="/static/terminal.js"></script>
+  <% if (session.status === 'running' && terminal.ready) { %>
+    <p class="muted" data-enrollment-terminal-message>連線到 enrollment tmux，使用 CLI 完成登入。</p>
+    <div id="terminal" class="terminal-pane"></div>
+    <script>
+      bootTerminal(
+        <%- JSON.stringify(session.id) %>,
+        <%- JSON.stringify(ptyTicket) %>,
+        '/credential-enrollments/<%= session.id %>/pty'
+      );
+    </script>
+  <% } else if (session.status === 'starting') { %>
+    <p class="muted" data-enrollment-terminal-message>runtime 啟動中，ready 後會自動顯示 terminal。</p>
+    <div id="terminal" class="terminal-pane" hidden></div>
+  <% } else { %>
+    <p class="muted" data-enrollment-terminal-message>目前沒有可連線的 terminal。</p>
+    <div id="terminal" class="terminal-pane" hidden></div>
+  <% } %>
+  <script src="/static/js/credential-enrollment-detail.js"></script>
+</section>
+
+<%- include('../partials/footer') %>

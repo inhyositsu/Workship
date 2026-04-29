@@ -1,0 +1,6 @@
+<%
+const _status = String(typeof status !== 'undefined' ? status : '');
+const _meta = ui.semantics.statusMeta(_status);
+const _label = typeof label !== 'undefined' && label != null ? label : _meta.label;
+const _glyph = ui.statusGlyph(_status);
+%><span class="<%= ui.statusClass(_status) %>" data-status="<%= ui.esc(_status) %>" data-hue="<%= ui.esc(_meta.hue) %>"><% if (_glyph) { %><span class="st-icon" aria-hidden="true"><%= _glyph %></span><% } else { %><span class="st-dot" aria-hidden="true"></span><% } %><%= _label %></span>

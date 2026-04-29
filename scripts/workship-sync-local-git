@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: <path-to-workship>/scripts/workship-sync-local-git <repo_name> <fetch|pull|push> [branch]
+
+Run this from the local Git repository you want to sync with a Workship Git Repo.
+
+Commands:
+  fetch         Fetch Workship branches into refs/remotes/workship/*
+  pull [branch] Fetch, then fast-forward merge workship/<branch> into the current repo
+  push [branch] Fast-forward push the local branch to the Workship Git Repo
+USAGE
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ $# -lt 2 || $# -gt 3 ]]; then
+  usage
+  exit 2
+fi
+
+REPO_NAME="$1"
+COMMAND="$2"
+BRANCH="${3:-}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSHIP_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+COMPOSE_FILE="$WORKSHIP_ROOT/docker-compose.yml"
+
+if [[ ! "$REPO_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "error: repo_name can only contain [A-Za-z0-9._-]" >&2
+  exit 2
+fi
+
+case "$COMMAND" in
+  fetch|pull|push) ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac
+
+if [[ ! -f "$COMPOSE_FILE" ]]; then
+  echo "error: docker-compose.yml not found at $COMPOSE_FILE" >&2
+  exit 1
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "error: docker command not found" >&2
+  exit 1
+fi
+
+LOCAL_REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [[ -z "$LOCAL_REPO_ROOT" ]]; then
+  echo "error: run this command inside the Git repository to sync" >&2
+  exit 1
+fi
+
+if [[ -z "$BRANCH" && "$COMMAND" != "fetch" ]]; then
+  BRANCH="$(git -C "$LOCAL_REPO_ROOT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+fi
+if [[ -z "$BRANCH" && "$COMMAND" != "fetch" ]]; then
+  echo "error: branch is required when HEAD is detached" >&2
+  exit 2
+fi
+
+if [[ -n "$BRANCH" && ! "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+  echo "error: branch contains unsupported characters" >&2
+  exit 2
+fi
+
+WEB_CONTAINER="$(docker compose -f "$COMPOSE_FILE" ps -q workship-web)"
+if [[ -z "$WEB_CONTAINER" ]]; then
+  echo "error: workship-web container is not running; start it with: docker compose -f \"$COMPOSE_FILE\" up -d" >&2
+  exit 1
+fi
+
+REPOS_VOLUME="$(
+  docker inspect "$WEB_CONTAINER" \
+    --format '{{range .Mounts}}{{if eq .Destination "/workship/repos"}}{{.Name}}{{end}}{{end}}'
+)"
+if [[ -z "$REPOS_VOLUME" ]]; then
+  echo "error: could not find the /workship/repos Docker volume on workship-web" >&2
+  exit 1
+fi
+
+WEB_IMAGE="$(docker inspect "$WEB_CONTAINER" --format '{{.Config.Image}}')"
+if [[ -z "$WEB_IMAGE" ]]; then
+  echo "error: could not resolve workship-web image" >&2
+  exit 1
+fi
+
+git_in_container() {
+  docker run --rm \
+    -e WORKSHIP_LOCAL_IMPORT=1 \
+    -v "$LOCAL_REPO_ROOT:/src" \
+    -v "$REPOS_VOLUME:/workship/repos" \
+    -w /src \
+    --entrypoint git \
+    "$WEB_IMAGE" \
+    -c safe.directory=/src "$@"
+}
+
+WORKSHIP_REPO="/workship/repos/$REPO_NAME.git"
+
+fetch_workship() {
+  echo "[workship-sync] fetching Workship Git Repo $REPO_NAME"
+  git_in_container fetch "$WORKSHIP_REPO" \
+    '+refs/heads/*:refs/remotes/workship/*' \
+    '+refs/tags/*:refs/tags/*'
+}
+
+case "$COMMAND" in
+  fetch)
+    fetch_workship
+    ;;
+  pull)
+    fetch_workship
+    echo "[workship-sync] fast-forward merging workship/$BRANCH"
+    git_in_container merge --ff-only "refs/remotes/workship/$BRANCH"
+    ;;
+  push)
+    echo "[workship-sync] pushing $BRANCH to Workship Git Repo $REPO_NAME"
+    git_in_container push "$WORKSHIP_REPO" "$BRANCH:refs/heads/$BRANCH"
+    ;;
+esac

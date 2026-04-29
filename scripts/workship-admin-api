@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Safe-ish local helper for Workship admin API calls from Codex/Main.
+#
+# Usage:
+#   workship-admin-api GET /api/admin/tasks/<id>/status
+#   workship-admin-api POST /api/admin/tasks '{"title":"..."}'
+#
+# Only /api/admin/* relative paths are accepted. WORKSHIP_URL and
+# WORKSHIP_ADMIN_TOKEN must be provided by the caller environment.
+
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+Usage:
+  workship-admin-api <GET|POST|PUT|PATCH|DELETE> /api/admin/<path> [json-body]
+
+Examples:
+  workship-admin-api GET /api/admin/mirrors
+  workship-admin-api POST /api/admin/tasks '{"title":"x","resources":[],"plan_md":"..."}'
+EOF
+  exit 2
+}
+
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+  usage
+fi
+
+: "${WORKSHIP_URL:?missing WORKSHIP_URL}"
+: "${WORKSHIP_ADMIN_TOKEN:?missing WORKSHIP_ADMIN_TOKEN}"
+
+METHOD="$1"
+PATH_ARG="$2"
+BODY="${3:-}"
+
+case "$METHOD" in
+  GET|POST|PUT|PATCH|DELETE) ;;
+  *) usage ;;
+esac
+
+case "$PATH_ARG" in
+  /api/admin/*) ;;
+  *)
+    echo "error: only /api/admin/* relative paths are allowed" >&2
+    exit 2
+    ;;
+esac
+
+BASE="${WORKSHIP_URL%/}"
+URL="${BASE}${PATH_ARG}"
+
+if [ "$#" -eq 3 ]; then
+  curl -s -X "$METHOD" "$URL" \
+    -H "Authorization: Bearer $WORKSHIP_ADMIN_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d "$BODY"
+else
+  curl -s -X "$METHOD" "$URL" \
+    -H "Authorization: Bearer $WORKSHIP_ADMIN_TOKEN"
+fi

@@ -1,0 +1,18 @@
+<%
+const _events = Array.isArray(events) ? events : [];
+%><ol class="timeline">
+<% _events.forEach(function (event, index) {
+  const _href = event.href || null;
+  const _tag = _href ? 'a' : 'div';
+%>
+  <li class="tl-item">
+    <span class="tl-bullet <%= ui.timelineBulletClass(event.status) %>" aria-hidden="true"></span>
+    <<%= _tag %> class="tl-content tl-body"<% if (_href) { %> href="<%= ui.esc(_href) %>"<% } %>>
+      <span class="tl-title tl-label"><%= event.label != null ? event.label : '' %></span>
+      <% if (event.meta) { %><span class="tl-meta"><%= event.meta %></span><% } %>
+      <% if (event.time) { %><span class="tl-time"><%= event.time %></span><% } %>
+      <% if (event.detail) { %><span class="tl-detail"><%= event.detail %></span><% } %>
+    </<%= _tag %>>
+  </li>
+<% }); %>
+</ol>

@@ -1,0 +1,180 @@
+<%- include('../partials/header') %>
+
+<h1>設定</h1>
+
+<form data-csrf="_csrf" method="POST" action="/settings">
+  <%- include('../partials/csrf') %>
+  <% Object.entries(settings).forEach(([k, v]) => { %>
+    <% if (k === 'admin_token') { %>
+      <label>
+        <%= k %>
+        <input type="text" name="<%= k %>" value="<%= v %>" readonly
+               class="input-mono" onclick="this.select()">
+      </label>
+    <% } else if (k === 'github_pat' || (k.startsWith('llm_') && k.endsWith('_api_key'))) { %>
+      <label>
+        <%= k %>
+        <input type="password" name="<%= k %>" value="<%= v %>">
+      </label>
+    <% } else if (k === 'worker_backend') { %>
+      <label>
+        <%= k %>
+        <select name="<%= k %>">
+          <% (workerBackends || []).forEach((b) => { %>
+            <option value="<%= b.id %>" <%= v === b.id ? 'selected' : '' %>>
+              <%= b.id %> — <%= b.label %> (<%= b.execution %>)
+            </option>
+          <% }) %>
+        </select>
+        <small class="muted">
+          只影響新派出的 implementer task。Planner 使用 <code>planner_backend</code>。
+        </small>
+      </label>
+    <% } else if (k === 'worker_runtime') { %>
+      <label>
+        <%= k %>
+        <select name="<%= k %>">
+          <% (workerRuntimes || []).forEach((runtime) => { %>
+            <option value="<%= runtime.id %>" <%= v === runtime.id ? 'selected' : '' %>>
+              <%= runtime.id %> — <%= runtime.label %><%= runtime.selected ? ' (selected)' : '' %>
+            </option>
+          <% }) %>
+        </select>
+        <small class="muted">
+          Production 預設為 <code>pve</code>。未知 runtime 會在 dispatch / live / PTY 路徑提早失敗。
+        </small>
+      </label>
+    <% } else if (k === 'planner_backend') { %>
+      <label>
+        <%= k %>
+        <select name="<%= k %>">
+          <% (plannerBackends || []).forEach((b) => { %>
+            <option value="<%= b.id %>" <%= v === b.id ? 'selected' : '' %>>
+              <%= b.id %> — <%= b.label %> (<%= b.execution %>)
+            </option>
+          <% }) %>
+        </select>
+        <small class="muted">
+          只影響新派出的 planner task。每個 task dispatch 時會把實際 backend 記錄在 task 上。
+        </small>
+      </label>
+    <% } else if (k === 'agent_system_prompt') { %>
+      <label>
+        <%= k %>
+        <textarea name="<%= k %>" rows="14" class="input-mono-sm" placeholder="留空 = 使用 scripts/chat-agent-role.md"><%= v %></textarea>
+        <small class="muted">
+          Agent 模式的 system prompt。留空代表使用 <code>scripts/chat-agent-role.md</code>(使用者永遠看得到效果,但 DB 不覆蓋)。
+          <a href="#" id="agent-prompt-load-default">載入預設值到編輯框</a>
+        </small>
+      </label>
+    <% } else if (k === 'worker_codex_model' || k === 'planner_codex_model') { %>
+      <label>
+        <%= k %>
+        <input name="<%= k %>" value="<%= v %>">
+        <small class="muted">
+          <%= k === 'planner_codex_model'
+            ? '只影響 planner_backend=codex 的新 planner task。'
+            : '影響 worker_backend=codex 的新 implementer / reviewer phase。' %>
+        </small>
+      </label>
+    <% } else if (k === 'worker_codex_effort' || k === 'planner_codex_effort' || k === 'worker_claude_effort' || k === 'planner_claude_effort') { %>
+      <label>
+        <%= k %>
+        <select name="<%= k %>">
+          <% ['low', 'medium', 'high', 'xhigh'].forEach((effort) => { %>
+            <option value="<%= effort %>" <%= v === effort ? 'selected' : '' %>><%= effort %></option>
+          <% }) %>
+        </select>
+        <small class="muted">
+          只影響新派出的 task。Codex 會映射到 <code>model_reasoning_effort</code>;Claude 會映射到 <code>--effort</code>。
+        </small>
+      </label>
+    <% } else if (k === 'llm_ollama_model' || k === 'llm_gemini_model' || k === 'llm_anthropic_model' || k === 'llm_openai_model' || k === 'llm_glm_model') { %>
+      <% const prov = k.replace(/^llm_|_model$/g, ''); %>
+      <label>
+        <%= k %>
+        <span class="form-row">
+          <select id="<%= prov %>-model-select" name="<%= k %>" data-provider="<%= prov %>" class="model-picker input-flex">
+            <option value="<%= v %>" selected><%= v || '(未設定)' %></option>
+          </select>
+          <button type="button" class="button model-refresh" data-provider="<%= prov %>">重新載入</button>
+        </span>
+        <small class="muted model-status" data-provider="<%= prov %>">點「重新載入」抓可用的 model。</small>
+      </label>
+    <% } else { %>
+      <label>
+        <%= k %>
+        <input name="<%= k %>" value="<%= v %>">
+      </label>
+    <% } %>
+  <% }) %>
+  <button type="submit" class="button">儲存</button>
+</form>
+
+<hr class="divider">
+
+<h3>Admin API token</h3>
+<p class="muted">
+  用於 <code>/api/admin/*</code> 的 Bearer 認證(見
+  <code>~/.claude/skills/workship-dispatch/SKILL.md</code>)。重新生成後,所有用舊 token 的
+  curl client 會立刻失效,記得同步更新 <code>~/.zshenv</code> 的
+  <code>WORKSHIP_ADMIN_TOKEN</code>。
+</p>
+<form data-csrf="_csrf" method="POST" action="/settings/admin-token/regenerate"
+      onsubmit="return confirm('真的要重新生成 admin token 嗎?所有現有 API client 會失效。')">
+  <%- include('../partials/csrf') %>
+  <%- include('../partials/ui/button', { intent: 'danger', label: '重新生成 admin token', type: 'submit' }) %>
+</form>
+
+<script>
+(function () {
+  async function loadModels(provider) {
+    const sel = document.querySelector('.model-picker[data-provider="' + provider + '"]');
+    const status = document.querySelector('.model-status[data-provider="' + provider + '"]');
+    if (!sel) return;
+    status.textContent = '載入中…';
+    try {
+      const r = await fetch('/settings/' + provider + '-models');
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.error || ('HTTP ' + r.status));
+      const current = sel.value;
+      sel.innerHTML = '';
+      if (current && !body.models.includes(current)) {
+        const opt = document.createElement('option');
+        opt.value = current; opt.textContent = current + ' (未提供)';
+        sel.appendChild(opt);
+      }
+      for (const m of body.models) {
+        const opt = document.createElement('option');
+        opt.value = m; opt.textContent = m;
+        if (m === current) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      status.textContent = '抓到 ' + body.models.length + ' 個 model。';
+    } catch (err) {
+      status.textContent = '抓取失敗:' + (err.message || err);
+    }
+  }
+
+  for (const btn of document.querySelectorAll('.model-refresh')) {
+    btn.addEventListener('click', () => loadModels(btn.dataset.provider));
+  }
+  for (const sel of document.querySelectorAll('.model-picker')) {
+    loadModels(sel.dataset.provider);
+  }
+
+  const loadDefaultLink = document.getElementById('agent-prompt-load-default');
+  if (loadDefaultLink) {
+    loadDefaultLink.addEventListener('click', async (e) => {
+      e.preventDefault();
+      const r = await fetch('/settings/agent-system-prompt-default');
+      if (!r.ok) return;
+      const body = await r.json();
+      const ta = document.querySelector('textarea[name="agent_system_prompt"]');
+      if (ta) ta.value = body.prompt || '';
+    });
+  }
+})();
+</script>
+
+<%- include('../partials/footer') %>
